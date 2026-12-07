@@ -1,0 +1,135 @@
+//! Live MCP requests inside the frame loop. Requests are applied at the start of a frame,
+//! before the editor syncs the tracer, so a `render_preview` queued after an edit waits for
+//! the restarted accumulation instead of returning the old image.
+
+use std::path::PathBuf;
+
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
+use solis_core::envmap::EnvMap;
+use solis_core::glam::Vec3;
+use solis_core::tonemap::resolve_rgba8;
+use solis_gpu::read_vec4;
+
+use super::State;
+use crate::headless::save_rgba;
+use crate::live::{self, Request};
+use crate::mcp::{base64, preview_png};
+use crate::orbit::Orbit;
+
+pub(super) struct Preview {
+    req: Request,
+    samples: u32,
+    path: PathBuf,
+}
+
+fn vec3(args: &Value, key: &str) -> Option<Vec3> {
+    let a: Vec<f32> = args
+        .get(key)?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_f64)
+        .map(|x| x as f32)
+        .collect();
+    <[f32; 3]>::try_from(a).ok().map(Vec3::from)
+}
+
+impl State {
+    /// Applies pending live requests (call at the start of a frame).
+    pub(super) fn poll_live(&mut self) {
+        let Some(rx) = &self.live else { return };
+        let reqs: Vec<Request> = rx.try_iter().take(64).collect();
+        for req in reqs {
+            if req.tool == "render_preview" {
+                let samples = req
+                    .args
+                    .get("samples")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(64)
+                    .clamp(1, 8192) as u32;
+                let path = req
+                    .args
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .unwrap_or("solis_live_preview.png");
+                let path = PathBuf::from(path);
+                self.previews.push(Preview { req, samples, path });
+                continue;
+            }
+            let at = self.orbit.target;
+            let r = match live::editor_tool(&mut self.editor, &req.tool, &req.args, at) {
+                // The viewport camera (orbit) is the live one; the graph keeps the file camera.
+                Some(Ok(mut v)) if req.tool == "get_scene" => {
+                    v["camera"] = self.camera_json();
+                    Ok(v)
+                }
+                Some(r) => r,
+                None => self.viewer_tool(&req.tool, &req.args),
+            };
+            req.answer(r);
+        }
+    }
+
+    fn camera_json(&self) -> Value {
+        let c = self.orbit.camera();
+        json!({"position": c.position.to_array(), "target": c.target.to_array(), "fov_deg": c.vfov_deg})
+    }
+
+    fn viewer_tool(&mut self, tool: &str, args: &Value) -> Result<Value> {
+        match tool {
+            "set_camera" => {
+                let mut cam = self.orbit.camera();
+                cam.position = vec3(args, "position").unwrap_or(cam.position);
+                cam.target = vec3(args, "target").unwrap_or(cam.target);
+                if let Some(f) = args.get("fov_deg").and_then(Value::as_f64) {
+                    cam.vfov_deg = (f as f32).clamp(1.0, 170.0);
+                }
+                self.orbit = Orbit::from_camera(&cam);
+                self.camera_changed();
+                Ok(self.camera_json())
+            }
+            "set_hdri" => {
+                if let Some(p) = args.get("path").and_then(Value::as_str) {
+                    let env = EnvMap::load(std::path::Path::new(p))?;
+                    self.tracer.set_environment(&self.gpu.ctx, Some(&env))?;
+                    self.stats.hdri = Some(p.rsplit(['/', '\\']).next().unwrap_or(p).to_owned());
+                }
+                if let Some(s) = args.get("strength").and_then(Value::as_f64) {
+                    self.settings.env_strength = (s as f32).max(0.0);
+                }
+                if let Some(r) = args.get("rotation_deg").and_then(Value::as_f64) {
+                    self.settings.env_rotation = (r as f32).rem_euclid(360.0);
+                }
+                Ok(
+                    json!({"hdri": self.stats.hdri, "strength": self.settings.env_strength,
+                    "rotation_deg": self.settings.env_rotation}),
+                )
+            }
+            other => bail!("unknown live tool '{other}'"),
+        }
+    }
+
+    /// Answers previews whose sample target is reached (call after the frame is submitted).
+    pub(super) fn finish_previews(&mut self) -> Result<()> {
+        let spp = self.tracer.samples();
+        if !self.previews.iter().any(|p| spp >= p.samples) {
+            return Ok(());
+        }
+        let (w, h) = self.tracer.size();
+        let data = read_vec4(&self.gpu.ctx, self.source())?;
+        let rgba = resolve_rgba8(&data, self.settings.exposure, self.settings.tonemap);
+        let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.previews)
+            .into_iter()
+            .partition(|p| spp >= p.samples);
+        self.previews = waiting;
+        for p in ready {
+            let r = save_rgba(&p.path, &rgba, w, h)
+                .and_then(|()| preview_png(&rgba, w, h))
+                .context("preview failed")
+                .map(|png| json!({"path": p.path.display().to_string(), "spp": spp, "width": w,
+                    "height": h, "denoised": self.settings.denoise, "preview_png_base64": base64(&png)}));
+            p.req.answer(r);
+        }
+        Ok(())
+    }
+}

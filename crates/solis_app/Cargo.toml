@@ -1,0 +1,31 @@
+[package]
+name = "solis_app"
+description = "Solis Studio viewer, headless renderer and MCP server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "solis"
+path = "src/main.rs"
+
+[dependencies]
+solis_core.workspace = true
+solis_gpu.workspace = true
+solis_model.workspace = true
+solis_phys.workspace = true
+solis_fluid.workspace = true
+solis_sculpt.workspace = true
+solis_hair.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+egui-winit.workspace = true
+image.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

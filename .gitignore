@@ -1,0 +1,12 @@
+/target
+*.pdb
+__pycache__/
+*.blend1
+*.tar
+# CC0 HDRIs from Poly Haven: py -3 tools/fetch_hdri.py
+assets/hdri/*.hdr
+# local scratch
+/out/
+scratch/
+*.scratch.*
+solis_scene.glb

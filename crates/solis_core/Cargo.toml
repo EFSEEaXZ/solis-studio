@@ -1,0 +1,17 @@
+[package]
+name = "solis_core"
+description = "Scene model, SAH BVH, tonemapping and image metrics for Solis Studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+glam.workspace = true
+bytemuck.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+gltf.workspace = true
+image.workspace = true
+
+[lints]
+workspace = true

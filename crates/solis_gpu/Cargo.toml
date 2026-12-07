@@ -1,0 +1,28 @@
+[package]
+name = "solis_gpu"
+description = "wgpu + WGSL compute path tracer for Solis Studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# No doc examples here (the API needs a GPU device). CI saw an intermittent
+# "doctest failed, to rerun pass `-p solis_gpu --doc`" from rustdoc linking the empty
+# harness against the whole wgpu / windows-sys stack; skipping it removes that step.
+# solis_core keeps its doctests (e.g. the Sobol example).
+[lib]
+doctest = false
+
+[dependencies]
+solis_core.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+pollster.workspace = true
+anyhow.workspace = true
+glam.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+naga = { version = "24", features = ["wgsl-in"] }
+anyhow.workspace = true

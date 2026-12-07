@@ -1,0 +1,15 @@
+[package]
+name = "solis_model"
+description = "Parametric SDF / CSG modelling, surface-nets meshing and .glb export for Solis Studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+solis_core.workspace = true
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

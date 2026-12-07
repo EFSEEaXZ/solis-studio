@@ -1,0 +1,19 @@
+[package]
+name = "solis_fluid"
+description = "GPU MLS-MPM fluid / sand simulator (WGSL compute) for Solis Studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+wgpu.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
+anyhow.workspace = true
+pollster.workspace = true
+
+[lints]
+workspace = true

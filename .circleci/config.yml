@@ -1,0 +1,108 @@
+version: 2.1
+
+orbs:
+  win: circleci/windows@5.0
+
+jobs:
+  build-linux:
+    docker:
+      - image: cimg/base:current-22.04
+    resource_class: large
+    steps:
+      - checkout
+      - run:
+          name: Install system libraries and Rust
+          command: |
+            sudo apt-get update
+            sudo apt-get install -y libx11-dev libxkbcommon-dev libwayland-dev libxrandr-dev libxi-dev libxcursor-dev pkg-config build-essential
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --component rustfmt,clippy
+            echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> "$BASH_ENV"
+      - run:
+          name: Format, clippy and tests
+          command: |
+            cargo fmt --all -- --check
+            cargo clippy --workspace --all-targets --locked -- -D warnings
+            cargo test --workspace --locked
+      - run:
+          name: Build and package Linux x64
+          command: |
+            TAG="${CIRCLE_TAG:-v1.0.0}"
+            NAME="solis-studio-${TAG}-x86_64-unknown-linux-gnu"
+            cargo build --release --locked -p solis_app
+            mkdir -p "dist/${NAME}"
+            cp target/release/solis "dist/${NAME}/"
+            cp README.md LICENSE COMMERCIAL_LICENSE.md "dist/${NAME}/"
+            tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
+            rm -rf "dist/${NAME}"
+      - store_artifacts:
+          path: dist
+
+  build-macos:
+    macos:
+      xcode: 27.3.0
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Install Rust
+          command: |
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+            echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> "$BASH_ENV"
+      - run:
+          name: Build and package macOS arm64
+          command: |
+            TAG="${CIRCLE_TAG:-v1.0.0}"
+            NAME="solis-studio-${TAG}-aarch64-apple-darwin"
+            cargo build --release --locked -p solis_app --target aarch64-apple-darwin
+            mkdir -p "dist/${NAME}"
+            cp target/aarch64-apple-darwin/release/solis "dist/${NAME}/"
+            cp README.md LICENSE COMMERCIAL_LICENSE.md "dist/${NAME}/"
+            tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
+            rm -rf "dist/${NAME}"
+      - store_artifacts:
+          path: dist
+
+  build-windows:
+    executor:
+      name: win/default
+      size: medium
+    steps:
+      - checkout
+      - run:
+          name: Install Rust
+          shell: powershell.exe
+          command: |
+            Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
+            .\rustup-init.exe -y --default-toolchain stable
+            Remove-Item rustup-init.exe
+      - run:
+          name: Build and package Windows x64
+          shell: powershell.exe
+          command: |
+            $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+            $tag = if ($env:CIRCLE_TAG) { $env:CIRCLE_TAG } else { "v1.0.0" }
+            $name = "solis-studio-$tag-x86_64-pc-windows-msvc"
+            cargo build --release --locked -p solis_app --target x86_64-pc-windows-msvc
+            New-Item -ItemType Directory -Force -Path "dist\$name" | Out-Null
+            Copy-Item target\x86_64-pc-windows-msvc\release\solis.exe "dist\$name\"
+            Copy-Item README.md, LICENSE, COMMERCIAL_LICENSE.md "dist\$name\"
+            Compress-Archive -Path "dist\$name" -DestinationPath "dist\$name.zip" -Force
+            Remove-Item -Recurse -Force "dist\$name"
+      - store_artifacts:
+          path: dist
+
+workflows:
+  release:
+    jobs:
+      - build-linux:
+          filters:
+            tags:
+              only: /^v.*/
+      - build-macos:
+          filters:
+            tags:
+              only: /^v.*/
+      - build-windows:
+          filters:
+            tags:
+              only: /^v.*/
