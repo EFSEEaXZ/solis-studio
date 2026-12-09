@@ -108,6 +108,11 @@ impl State {
             "bake_maps" => {
                 crate::live_gamedev::bake_maps_tool(&mut self.editor, &self.gpu.ctx, args)
             }
+            "bake_smart_textures" => crate::live_smart_tex::bake_smart_textures_tool(
+                &mut self.editor,
+                &self.gpu.ctx,
+                args,
+            ),
             other => bail!("unknown live tool '{other}'"),
         }
     }

@@ -31,6 +31,7 @@ pub fn is_live_tool(name: &str) -> bool {
         || crate::live_sculpt::SCULPT_TOOLS.contains(&name)
         || crate::live_hair::HAIR_TOOLS.contains(&name)
         || crate::live_gamedev::GAMEDEV_TOOLS.contains(&name)
+        || crate::live_smart_tex::SMART_TEX_TOOLS.contains(&name)
         || crate::live_rig::RIG_TOOLS.contains(&name)
 }
 
@@ -150,6 +151,7 @@ pub fn live_tools() -> Vec<Value> {
     out.extend(crate::live_sculpt::sculpt_schemas(&node));
     out.extend(crate::live_hair::hair_schemas(&node));
     out.extend(crate::live_gamedev::gamedev_schemas(&node));
+    out.extend(crate::live_smart_tex::smart_tex_schemas(&node));
     out.extend(crate::live_rig::rig_schemas(&node));
     out
 }

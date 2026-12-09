@@ -14,6 +14,9 @@ pub mod decimate;
 pub mod glb;
 mod glb_anim;
 mod quadric;
+pub mod smart_mat;
+mod smart_presets;
+pub mod smart_tex;
 pub mod tangent;
 pub mod uv;
 pub mod uv_charts;
@@ -24,5 +27,9 @@ pub use decimate::{
     compute_smooth_normals, decimate, generate_lods, DecimateConfig, DecimateStats, LodLevel,
 };
 pub use glb::{export_animated_glb, export_game_glb, export_scene_glb};
+pub use smart_mat::{
+    BlendMode, MaskGenerator, MaskKind, MaterialLayer, MaterialStack, NoiseKind, SmartPreset,
+};
+pub use smart_tex::{bake_smart_textures, rnm_blend, SmartPbrMaps, SmartTexConfig, SmartTexStats};
 pub use tangent::compute_tangents;
 pub use uv::{count_uv_overlaps, unwrap_uv, UvConfig, UvStats};

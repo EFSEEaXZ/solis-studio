@@ -27,6 +27,7 @@ mod live_hair;
 mod live_physics;
 mod live_rig;
 mod live_sculpt;
+mod live_smart_tex;
 mod mcp;
 mod mcp_live;
 mod orbit;
@@ -45,6 +46,8 @@ mod rig_panel;
 mod scenes;
 mod sculpt_panel;
 mod sequence;
+mod smart_tex_panel;
+mod texture_cmd;
 mod viewer;
 mod viewer_gpu;
 
@@ -83,6 +86,7 @@ fn run() -> Result<()> {
             Ok(())
         }
         cli::Command::GameAsset(opts, g) => gamedev_cmd::run(&opts, &g),
+        cli::Command::TextureAsset(opts, t) => texture_cmd::run(&opts, &t),
         cli::Command::RigAsset(opts, r) => rig_cmd::run(&opts, &r),
     }
 }

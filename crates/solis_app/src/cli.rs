@@ -16,6 +16,7 @@ USAGE:
   solis dump-scene [--scene cornell] -o scene.json
   solis export-glb [--scene lamp] -o scene.glb     scene (glTF, cornell, lamp) to binary glTF
   solis game-asset [--scene sculpt] -o asset.glb   decimate + UV + GPU bake + game-ready .glb
+  solis texture-asset [--scene sculpt] -o out.glb  decimate + UV + GPU bake + Smart PBR + .glb
   solis rig-asset [--scene rig] -o anim.glb        auto-rig + bone-heat skin + starter clips + animated .glb
   solis sequence shot.json -o DIR              animated shot (camera path, physics, slow motion) to PNG frames
   solis diff ours.png reference.png -o diff.png [--compare side.png] [--stats diff.json] [--gain 4]
@@ -153,6 +154,7 @@ pub enum Command {
     DumpScene(RenderOpts, PathBuf),
     ExportGlb(RenderOpts, PathBuf),
     GameAsset(RenderOpts, crate::gamedev_cmd::GameAssetOpts),
+    TextureAsset(RenderOpts, crate::texture_cmd::TextureAssetOpts),
     RigAsset(RenderOpts, crate::rig_cmd::RigAssetOpts),
     /// Shot file and output directory of `solis sequence`.
     Sequence(PathBuf, PathBuf),
@@ -200,8 +202,13 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
     let mut margin_px: u32 = 4;
     let mut ao_samples: u32 = 64;
     let mut maps_dir: Option<PathBuf> = None;
+    let mut maps_sheet: Option<PathBuf> = None;
     let mut side_by_side: Option<PathBuf> = None;
-    let mut rig_preset = solis_rig::RigPreset::Humanoid;
+    let mut preset_raw: Option<String> = None;
+    let mut compare_preset_raw: Option<String> = None;
+    let mut edge_wear = 1.0f32;
+    let mut dirt = 1.0f32;
+    let mut grunge = 1.0f32;
     let mut rig_clip = solis_rig::StarterClip::Walk;
     let mut skin_mode = solis_rig::SkinMode::DualQuaternion;
     let mut contact_sheet: Option<PathBuf> = None;
@@ -274,13 +281,13 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
             "--margin" => margin_px = num("--margin", &value("--margin")?)?,
             "--ao-samples" => ao_samples = num("--ao-samples", &value("--ao-samples")?)?,
             "--maps-dir" => maps_dir = Some(PathBuf::from(value("--maps-dir")?)),
+            "--maps-sheet" => maps_sheet = Some(PathBuf::from(value("--maps-sheet")?)),
             "--side-by-side" => side_by_side = Some(PathBuf::from(value("--side-by-side")?)),
-            "--preset" => {
-                let v = value("--preset")?;
-                rig_preset = solis_rig::RigPreset::parse(&v).with_context(|| {
-                    format!("unknown rig preset '{v}' (humanoid|quadruped|chain)")
-                })?;
-            }
+            "--preset" => preset_raw = Some(value("--preset")?),
+            "--compare-preset" => compare_preset_raw = Some(value("--compare-preset")?),
+            "--edge-wear" => edge_wear = num("--edge-wear", &value("--edge-wear")?)?,
+            "--dirt" => dirt = num("--dirt", &value("--dirt")?)?,
+            "--grunge" => grunge = num("--grunge", &value("--grunge")?)?,
             "--clip" => {
                 let v = value("--clip")?;
                 rig_clip = solis_rig::StarterClip::parse(&v)
@@ -329,8 +336,49 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
                 },
             ))
         }
+        Some("texture-asset") => {
+            let out = output.context("texture-asset needs -o asset.glb")?;
+            let preset = match preset_raw.as_deref() {
+                Some(v) => solis_gamedev::SmartPreset::parse(v).with_context(|| {
+                    format!("unknown smart preset '{v}' (worn_steel|mossy_stone|painted_armor|stylized_wood|organic_leather)")
+                })?,
+                None => solis_gamedev::SmartPreset::WornSteel,
+            };
+            let compare_preset = match compare_preset_raw.as_deref() {
+                Some(v) => Some(solis_gamedev::SmartPreset::parse(v).with_context(|| {
+                    format!("unknown compare preset '{v}' (worn_steel|mossy_stone|painted_armor|stylized_wood|organic_leather)")
+                })?),
+                None => None,
+            };
+            Ok(Command::TextureAsset(
+                opts,
+                crate::texture_cmd::TextureAssetOpts {
+                    node: node_name,
+                    target_tris,
+                    resolution,
+                    margin_px,
+                    ao_samples,
+                    samples: samples.max(1),
+                    preset,
+                    compare_preset,
+                    edge_wear,
+                    dirt,
+                    grunge,
+                    output: out,
+                    maps_dir,
+                    maps_sheet,
+                    side_by_side,
+                },
+            ))
+        }
         Some("rig-asset") => {
             let out = output.context("rig-asset needs -o animated.glb")?;
+            let rig_preset = match preset_raw.as_deref() {
+                Some(v) => solis_rig::RigPreset::parse(v).with_context(|| {
+                    format!("unknown rig preset '{v}' (humanoid|quadruped|chain)")
+                })?,
+                None => solis_rig::RigPreset::Humanoid,
+            };
             Ok(Command::RigAsset(
                 opts,
                 crate::rig_cmd::RigAssetOpts {

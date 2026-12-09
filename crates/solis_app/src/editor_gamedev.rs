@@ -36,6 +36,8 @@ pub struct GameDevState {
     pub high_source: HashMap<usize, usize>,
     /// Most recent baked maps keyed by `(node, normal_tex_slot)` so undone bakes are never exported.
     pub baked: HashMap<(usize, u32), BakedMaps>,
+    /// Maps each append-only mesh slot to its high-to-low baked maps for Smart PBR re-bakes.
+    pub baked_by_mesh: HashMap<usize, BakedMaps>,
     pub last_decimate: Option<DecimateStats>,
     pub last_uv: Option<UvStats>,
     pub last_bake: Option<BakeStats>,
@@ -57,6 +59,7 @@ impl Default for GameDevState {
             pending_bake: None,
             high_source: HashMap::new(),
             baked: HashMap::new(),
+            baked_by_mesh: HashMap::new(),
             last_decimate: None,
             last_uv: None,
             last_bake: None,
@@ -254,6 +257,7 @@ impl Editor {
             m.ao_tex = Some(ao_slot);
         }
 
+        self.gamedev.baked_by_mesh.insert(low_n.mesh, baked.clone());
         self.gamedev.baked.insert((low_node, normal_slot), baked);
         self.gamedev.last_bake = Some(stats);
         self.textures_dirty = true;

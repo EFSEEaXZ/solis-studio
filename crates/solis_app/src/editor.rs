@@ -34,6 +34,8 @@ pub mod rig;
 mod rig_sync;
 #[path = "editor_sculpt.rs"]
 pub mod sculpt;
+#[path = "editor_smart_tex.rs"]
+pub mod smart_tex;
 
 pub struct Editor {
     pub graph: SceneGraph,
@@ -57,6 +59,8 @@ pub struct Editor {
     pub gamedev: gamedev::GameDevState,
     /// Skeleton rigging, bone-heat auto-skinning and live animation playback.
     pub rig: rig::RigState,
+    /// Procedural Smart Materials and GPU PBR texturing.
+    pub smart_tex: smart_tex::SmartTexState,
     /// CSG of each mesh made in Studio (aligned with `graph.meshes`).
     mesh_csg: Vec<Option<Csg>>,
     drag: Option<(Drag, EditState)>,
@@ -91,6 +95,7 @@ impl Editor {
             hair: Default::default(),
             gamedev: Default::default(),
             rig: Default::default(),
+            smart_tex: Default::default(),
             pick: None,
             drag: None,
             geometry_dirty: false,
@@ -192,6 +197,8 @@ impl Editor {
         if ok {
             self.phys.discard();
             self.rig.stop();
+            self.smart_tex.latest_pbr.clear();
+            self.smart_tex.pending_bake = None;
             self.drag = None;
             self.mark_changed(before);
             self.gesture += 1;
@@ -331,6 +338,7 @@ impl Editor {
         }
         self.sculpt_flush();
         self.flush_pending_bake(ctx);
+        self.flush_pending_smart_tex(ctx);
         if self.textures_dirty || self.uploaded_textures != self.graph.textures.len() {
             tracer.update_textures(ctx, &self.graph.textures)?;
             self.uploaded_textures = self.graph.textures.len();
