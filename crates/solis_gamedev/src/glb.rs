@@ -1,6 +1,6 @@
 //! Game-ready binary glTF 2.0 (`.glb`) exporter: writes POSITION, NORMAL, TEXCOORD_0,
-//! MikkTSpace TANGENT, u32 indices, Principled PBR materials and embedded PNG textures
-//! (`baseColorTexture`, `metallicRoughnessTexture`, `normalTexture`, `occlusionTexture`).
+//! MikkTSpace TANGENT, JOINTS_0, WEIGHTS_0, u32 indices, Principled PBR materials,
+//! embedded PNG textures, skins (`inverseBindMatrices` column-major) and animations.
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -9,9 +9,13 @@ use glam::{Mat3, Quat, Vec3};
 use serde_json::{json, Map, Value};
 use solis_core::graph::{SceneGraph, Transform};
 use solis_core::scene::{Camera, Material, MaterialKind, Mesh, Texture};
+use solis_rig::SkinWeights;
 
-const FLOAT: u32 = 5126;
+pub use crate::glb_anim::export_animated_glb;
+
+const USHORT: u32 = 5123;
 const UINT: u32 = 5125;
+const FLOAT: u32 = 5126;
 const ARRAY_BUFFER: u32 = 34962;
 const ELEMENT_ARRAY_BUFFER: u32 = 34963;
 const LINEAR: u32 = 9729;
@@ -19,17 +23,19 @@ const LINEAR_MIPMAP_LINEAR: u32 = 9987;
 const REPEAT: u32 = 10497;
 
 #[derive(Default)]
-struct GlbBuilder {
-    bin: Vec<u8>,
-    views: Vec<Value>,
-    accessors: Vec<Value>,
-    images: Vec<Value>,
-    textures: Vec<Value>,
+pub(crate) struct GlbBuilder {
+    pub(crate) bin: Vec<u8>,
+    pub(crate) views: Vec<Value>,
+    pub(crate) accessors: Vec<Value>,
+    pub(crate) images: Vec<Value>,
+    pub(crate) textures: Vec<Value>,
+    pub(crate) skins: Vec<Value>,
+    pub(crate) animations: Vec<Value>,
     tex_map: HashMap<u32, usize>,
 }
 
 impl GlbBuilder {
-    fn push_view(&mut self, bytes: &[u8], target: Option<u32>) -> usize {
+    pub(crate) fn push_view(&mut self, bytes: &[u8], target: Option<u32>) -> usize {
         while !self.bin.len().is_multiple_of(4) {
             self.bin.push(0);
         }
@@ -47,9 +53,30 @@ impl GlbBuilder {
         self.views.len() - 1
     }
 
-    fn floats(&mut self, data: &[f32], comps: usize, kind: &str, bounds: bool) -> usize {
-        let bytes: Vec<u8> = data.iter().flat_map(|f| f.to_le_bytes()).collect();
-        let view = self.push_view(&bytes, Some(ARRAY_BUFFER));
+    pub(crate) fn floats_raw(
+        &mut self,
+        data: &[f32],
+        comps: usize,
+        kind: &str,
+        bounds: bool,
+        target: Option<u32>,
+    ) -> usize {
+        let bytes: Vec<u8> = data
+            .iter()
+            .flat_map(|&f| {
+                let clean = if f.is_finite() {
+                    if f == 0.0 {
+                        0.0
+                    } else {
+                        f
+                    }
+                } else {
+                    0.0
+                };
+                clean.to_le_bytes()
+            })
+            .collect();
+        let view = self.push_view(&bytes, target);
         let mut acc = json!({
             "bufferView": view,
             "componentType": FLOAT,
@@ -58,16 +85,44 @@ impl GlbBuilder {
         });
         if bounds && !data.is_empty() {
             let (mut lo, mut hi) = (vec![f32::MAX; comps], vec![f32::MIN; comps]);
-            for v in data.chunks(comps) {
+            for v in data.chunks_exact(comps) {
                 for c in 0..comps {
-                    lo[c] = lo[c].min(v[c]);
-                    hi[c] = hi[c].max(v[c]);
+                    let x = if v[c].is_finite() {
+                        if v[c] == 0.0 {
+                            0.0
+                        } else {
+                            v[c]
+                        }
+                    } else {
+                        0.0
+                    };
+                    lo[c] = lo[c].min(x);
+                    hi[c] = hi[c].max(x);
                 }
             }
             acc["min"] = json!(lo);
             acc["max"] = json!(hi);
         }
         self.accessors.push(acc);
+        self.accessors.len() - 1
+    }
+
+    fn floats(&mut self, data: &[f32], comps: usize, kind: &str, bounds: bool) -> usize {
+        self.floats_raw(data, comps, kind, bounds, Some(ARRAY_BUFFER))
+    }
+
+    fn joints_u16(&mut self, data: &[[u16; 4]]) -> usize {
+        let bytes: Vec<u8> = data
+            .iter()
+            .flat_map(|q| q.iter().flat_map(|j| j.to_le_bytes()))
+            .collect();
+        let view = self.push_view(&bytes, Some(ARRAY_BUFFER));
+        self.accessors.push(json!({
+            "bufferView": view,
+            "componentType": USHORT,
+            "count": data.len(),
+            "type": "VEC4",
+        }));
         self.accessors.len() - 1
     }
 
@@ -112,7 +167,12 @@ impl GlbBuilder {
         Ok(tex_idx)
     }
 
-    fn mesh(&mut self, m: &Mesh, material: usize) -> Result<Value, String> {
+    pub(crate) fn mesh(
+        &mut self,
+        m: &Mesh,
+        material: usize,
+        skin: Option<&SkinWeights>,
+    ) -> Result<Value, String> {
         if m.positions.is_empty() || m.indices.is_empty() {
             return Err(format!("mesh '{}' is empty", m.name));
         }
@@ -152,6 +212,15 @@ impl GlbBuilder {
                 );
             }
         }
+        if let Some(sw) = skin {
+            sw.validate(m.positions.len(), sw.joint_count)?;
+            attrs.insert("JOINTS_0".to_owned(), json!(self.joints_u16(&sw.joints)));
+            let w_data: Vec<f32> = sw.weights.iter().flat_map(|w| *w).collect();
+            attrs.insert(
+                "WEIGHTS_0".to_owned(),
+                json!(self.floats(&w_data, 4, "VEC4", false)),
+            );
+        }
         let ind = self.indices(&m.indices);
         Ok(json!({
             "name": m.name,
@@ -164,7 +233,7 @@ impl GlbBuilder {
         }))
     }
 
-    fn material(
+    pub(crate) fn material(
         &mut self,
         m: &Material,
         textures: &[Texture],
@@ -241,16 +310,15 @@ impl GlbBuilder {
         Ok(mat)
     }
 
-    fn finish(
-        self,
-        nodes: Vec<Value>,
+    pub(crate) fn finish(
+        mut self,
+        mut all_nodes: Vec<Value>,
+        mut root_nodes: Vec<usize>,
         meshes: Vec<Value>,
         materials: Vec<Value>,
         camera: Option<(&Camera, f32)>,
         used_ext: Vec<&'static str>,
     ) -> Result<Vec<u8>, String> {
-        let mut root_nodes: Vec<usize> = (0..nodes.len()).collect();
-        let mut all_nodes = nodes;
         let mut doc = Map::new();
         doc.insert(
             "asset".to_owned(),
@@ -286,6 +354,12 @@ impl GlbBuilder {
         doc.insert("nodes".to_owned(), json!(all_nodes));
         doc.insert("meshes".to_owned(), json!(meshes));
         doc.insert("materials".to_owned(), json!(materials));
+        if !self.skins.is_empty() {
+            doc.insert("skins".to_owned(), json!(self.skins));
+        }
+        if !self.animations.is_empty() {
+            doc.insert("animations".to_owned(), json!(self.animations));
+        }
         if !self.textures.is_empty() {
             doc.insert(
                 "samplers".to_owned(),
@@ -299,6 +373,9 @@ impl GlbBuilder {
             doc.insert("textures".to_owned(), json!(self.textures));
             doc.insert("images".to_owned(), json!(self.images));
         }
+        while !self.bin.len().is_multiple_of(4) {
+            self.bin.push(0);
+        }
         doc.insert("accessors".to_owned(), json!(self.accessors));
         doc.insert("bufferViews".to_owned(), json!(self.views));
         doc.insert(
@@ -310,10 +387,7 @@ impl GlbBuilder {
         while !js.len().is_multiple_of(4) {
             js.push(b' ');
         }
-        let mut bin = self.bin;
-        while !bin.len().is_multiple_of(4) {
-            bin.push(0);
-        }
+        let bin = self.bin;
         let total = 12 + 8 + js.len() + 8 + bin.len();
         let u32_len = |n: usize| u32::try_from(n).map_err(|_| "glb larger than 4 GiB".to_owned());
         let mut out = Vec::with_capacity(total);
@@ -341,7 +415,7 @@ pub fn export_game_glb(
     let mut b = GlbBuilder::default();
     let mut used_ext = Vec::new();
     let mat_json = b.material(material, textures, &mut used_ext)?;
-    let mesh_json = b.mesh(mesh, 0)?;
+    let mesh_json = b.mesh(mesh, 0, None)?;
     let node_json = json!({
         "name": mesh.name,
         "mesh": 0,
@@ -351,6 +425,7 @@ pub fn export_game_glb(
     });
     b.finish(
         vec![node_json],
+        vec![0],
         vec![mesh_json],
         vec![mat_json],
         camera,
@@ -385,7 +460,7 @@ pub fn export_scene_glb(graph: &SceneGraph, aspect: f32) -> Result<Vec<u8>, Stri
                 i
             }
         };
-        meshes.push(b.mesh(mesh, mat_idx)?);
+        meshes.push(b.mesh(mesh, mat_idx, None)?);
         let t = &n.transform;
         nodes.push(json!({
             "name": n.name,
@@ -398,8 +473,10 @@ pub fn export_scene_glb(graph: &SceneGraph, aspect: f32) -> Result<Vec<u8>, Stri
     if meshes.is_empty() {
         return Err("nothing visible to export".to_owned());
     }
+    let root_nodes: Vec<usize> = (0..nodes.len()).collect();
     b.finish(
         nodes,
+        root_nodes,
         meshes,
         materials,
         Some((&graph.camera, aspect)),

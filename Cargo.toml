@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/solis_core", "crates/solis_gpu", "crates/solis_model", "crates/solis_phys", "crates/solis_fluid", "crates/solis_sculpt", "crates/solis_hair", "crates/solis_gamedev", "crates/solis_app"]
+members = ["crates/solis_core", "crates/solis_gpu", "crates/solis_model", "crates/solis_phys", "crates/solis_fluid", "crates/solis_sculpt", "crates/solis_hair", "crates/solis_rig", "crates/solis_gamedev", "crates/solis_app"]
 
 [workspace.package]
 version = "1.0.0"
@@ -15,6 +15,7 @@ solis_phys = { path = "crates/solis_phys" }
 solis_fluid = { path = "crates/solis_fluid" }
 solis_sculpt = { path = "crates/solis_sculpt" }
 solis_hair = { path = "crates/solis_hair" }
+solis_rig = { path = "crates/solis_rig" }
 solis_gamedev = { path = "crates/solis_gamedev" }
 glam = { version = "0.29", features = ["bytemuck"] }
 bytemuck = { version = "1", features = ["derive"] }
@@ -60,6 +61,10 @@ opt-level = 2
 
 # Hair tests grow and tessellate 10k+ strands.
 [profile.dev.package.solis_hair]
+opt-level = 2
+
+# Rigging tests run bone-heat diffusion and skinning on character meshes.
+[profile.dev.package.solis_rig]
 opt-level = 2
 
 # Gamedev tests decimate, unwrap and bake high-poly meshes.

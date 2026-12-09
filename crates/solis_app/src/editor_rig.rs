@@ -1,0 +1,437 @@
+//! Rigging, auto-skinning and keyframe animation state & undoable operations on [`Editor`].
+//!
+//! Each `RigAsset` is keyed by its node's append-only mesh slot in `SceneGraph::meshes`, so
+//! `Ctrl+Z` / `Ctrl+Y` naturally reverts and restores `auto_rig`, `skin_mesh`, `create_anim_clip`,
+//! `set_keyframe` and `set_anim_time` without parallel history drift. Live GPU BVH refit
+//! playback and viewport skeleton overlay live in `editor_rig_sync.rs`.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Instant;
+
+use solis_core::bvh::Bvh;
+use solis_core::glam::{Quat, Vec3};
+use solis_core::graph::Transform;
+use solis_gamedev::export_animated_glb;
+use solis_gpu::{DeformRefit, DeformVertex};
+use solis_rig::{
+    auto_skin, generate_clip, generate_starter_clips, skin_mesh, AnimationClip, ChannelTarget,
+    Interpolation, Pose, RigPreset, Skeleton, SkinConfig, SkinMode, SkinStats, SkinWeights,
+    StarterClip,
+};
+
+use super::Editor;
+
+/// Value payload for [`Editor::set_rig_keyframe`].
+#[derive(Debug, Clone, Copy)]
+pub enum KeyValue {
+    Vec3(Vec3),
+    Quat(Quat),
+}
+
+/// Rig, skin weights and animation clips bound to a mesh slot in `SceneGraph::meshes`.
+#[derive(Debug, Clone)]
+pub struct RigAsset {
+    /// Append-only index of the undeformed rest-pose mesh in `SceneGraph::meshes`.
+    pub rest_mesh: usize,
+    pub skeleton: Skeleton,
+    pub weights: Option<SkinWeights>,
+    pub clips: Vec<AnimationClip>,
+    pub active_clip: usize,
+    pub skin_mode: SkinMode,
+    pub time: f32,
+}
+
+impl RigAsset {
+    /// Evaluates the active clip at `self.time` (or rest pose if no clip exists).
+    pub fn current_pose(&self) -> Pose {
+        self.clips.get(self.active_clip).map_or_else(
+            || self.skeleton.rest_pose(),
+            |c| c.sample(&self.skeleton, self.time),
+        )
+    }
+
+    pub fn active_duration(&self) -> f32 {
+        self.clips
+            .get(self.active_clip)
+            .map_or(1.0, |c| c.duration.max(0.001))
+    }
+}
+
+/// Studio state for rigging, skinning and live animation playback.
+pub struct RigState {
+    pub preset: RigPreset,
+    pub skin_mode: SkinMode,
+    pub selected_joint: usize,
+    pub show_skeleton: bool,
+    pub export_path: String,
+    pub status: Option<String>,
+    pub last_skin: Option<SkinStats>,
+    pub last_refit_ms: f64,
+    pub assets: BTreeMap<usize, RigAsset>,
+    // Live GPU playback state (used by `editor_rig_sync.rs`).
+    pub playing: bool,
+    pub play_node: Option<usize>,
+    pub(super) play_slot: Option<usize>,
+    pub(super) last_tick: Option<Instant>,
+    pub(super) deform_dirty: bool,
+    pub(super) deform_verts: Vec<DeformVertex>,
+    pub(super) bvh: Option<Bvh>,
+    pub(super) gpu: Option<DeformRefit>,
+    pub(super) gpu_frames: u32,
+    pub(super) sah_build: f32,
+}
+
+impl Default for RigState {
+    fn default() -> Self {
+        Self {
+            preset: RigPreset::Humanoid,
+            skin_mode: SkinMode::DualQuaternion,
+            selected_joint: 0,
+            show_skeleton: true,
+            export_path: "animated_asset.glb".to_owned(),
+            status: None,
+            last_skin: None,
+            last_refit_ms: 0.0,
+            assets: BTreeMap::new(),
+            playing: false,
+            play_node: None,
+            play_slot: None,
+            last_tick: None,
+            deform_dirty: false,
+            deform_verts: Vec::new(),
+            bvh: None,
+            gpu: None,
+            gpu_frames: 0,
+            sah_build: 0.0,
+        }
+    }
+}
+
+impl RigState {
+    /// Drops cached GPU refit resources (called after undo/redo or full geometry edits).
+    pub fn invalidate_gpu(&mut self) {
+        self.gpu = None;
+        self.bvh = None;
+        self.gpu_frames = 0;
+        self.deform_dirty = false;
+    }
+
+    /// Stops live playback and clears GPU refit caches.
+    pub fn stop(&mut self) {
+        self.playing = false;
+        self.play_node = None;
+        self.play_slot = None;
+        self.last_tick = None;
+        self.invalidate_gpu();
+    }
+}
+
+impl Editor {
+    /// Active [`RigAsset`] attached to `node`, if any.
+    pub fn rig_asset(&self, node: usize) -> Option<&RigAsset> {
+        let slot = self.graph.nodes.get(node)?.mesh;
+        self.rig.assets.get(&slot)
+    }
+
+    fn commit_rig_update(
+        &mut self,
+        node: usize,
+        mesh: solis_core::scene::Mesh,
+        asset: RigAsset,
+    ) -> usize {
+        self.rig.stop();
+        let before = self.graph.edit_state();
+        self.graph.meshes.push(mesh);
+        self.mesh_csg.resize(self.graph.meshes.len(), None);
+        let new_slot = self.graph.meshes.len() - 1;
+        self.rig.assets.insert(new_slot, asset);
+        self.graph.nodes[node].mesh = new_slot;
+        self.commit_step(before);
+        new_slot
+    }
+
+    /// Fits a skeleton preset to `node`'s mesh and generates 3 starter clips (`Idle`, `Walk`,
+    /// `Wave`). One undo step.
+    pub fn auto_rig_node(&mut self, node: usize, preset: RigPreset) -> Result<usize, String> {
+        let cur_slot = self
+            .graph
+            .nodes
+            .get(node)
+            .ok_or_else(|| format!("no node {node}"))?
+            .mesh;
+        let rest_idx = self
+            .rig
+            .assets
+            .get(&cur_slot)
+            .map_or(cur_slot, |a| a.rest_mesh);
+        let rest_mesh = self
+            .graph
+            .meshes
+            .get(rest_idx)
+            .ok_or_else(|| "node uses a missing mesh".to_owned())?
+            .clone();
+        let skeleton = Skeleton::auto_fit(&rest_mesh, preset)?;
+        let joint_count = skeleton.joints.len();
+        let clips = generate_starter_clips(&skeleton);
+        let active_clip = clips.iter().position(|c| c.name == "Walk").unwrap_or(0);
+        let asset = RigAsset {
+            rest_mesh: rest_idx,
+            skeleton,
+            weights: None,
+            clips,
+            active_clip,
+            skin_mode: self.rig.skin_mode,
+            time: 0.0,
+        };
+        self.commit_rig_update(node, rest_mesh, asset);
+        Ok(joint_count)
+    }
+
+    /// Moves a joint in rest space and clears outdated weights. One undo step.
+    pub fn move_rig_joint(
+        &mut self,
+        node: usize,
+        joint: usize,
+        world_pos: Vec3,
+        move_children: bool,
+    ) -> Result<(), String> {
+        let mut asset = self
+            .rig_asset(node)
+            .ok_or_else(|| "node has no rig".to_owned())?
+            .clone();
+        asset.skeleton.move_joint(joint, world_pos, move_children)?;
+        asset.weights = None;
+        let rest = self
+            .graph
+            .meshes
+            .get(asset.rest_mesh)
+            .ok_or_else(|| "rest mesh missing".to_owned())?
+            .clone();
+        self.commit_rig_update(node, rest, asset);
+        Ok(())
+    }
+
+    /// Computes bone-heat skinning weights for a rigged `node`. One undo step.
+    pub fn skin_rig_node(&mut self, node: usize, cfg: &SkinConfig) -> Result<SkinStats, String> {
+        let mut asset = self
+            .rig_asset(node)
+            .ok_or_else(|| "run auto_rig before skin_mesh".to_owned())?
+            .clone();
+        let rest = self
+            .graph
+            .meshes
+            .get(asset.rest_mesh)
+            .ok_or_else(|| "rest mesh missing".to_owned())?
+            .clone();
+        let (weights, stats) = auto_skin(&rest, &asset.skeleton, cfg)?;
+        asset.weights = Some(weights);
+        self.rig.last_skin = Some(stats);
+        let posed = if let Some(w) = &asset.weights {
+            let pose = asset.current_pose();
+            skin_mesh(&rest, &asset.skeleton, w, &pose, asset.skin_mode)?
+        } else {
+            rest
+        };
+        self.commit_rig_update(node, posed, asset);
+        Ok(stats)
+    }
+
+    /// Creates a new empty or starter animation clip on `node` and selects it. One undo step.
+    pub fn create_rig_clip(
+        &mut self,
+        node: usize,
+        name: &str,
+        starter: Option<StarterClip>,
+        duration: f32,
+        looping: bool,
+    ) -> Result<usize, String> {
+        let mut asset = self
+            .rig_asset(node)
+            .ok_or_else(|| "node has no rig".to_owned())?
+            .clone();
+        let mut clip = match starter {
+            Some(kind) => generate_clip(&asset.skeleton, kind),
+            None => AnimationClip::new(name, duration, looping),
+        };
+        if !name.trim().is_empty() {
+            clip.name = name.trim().to_owned();
+        }
+        if starter.is_none() {
+            clip.duration = duration.max(0.0);
+            clip.looping = looping;
+        }
+        let idx = if let Some(existing) = asset.clips.iter().position(|c| c.name == clip.name) {
+            asset.clips[existing] = clip;
+            existing
+        } else {
+            asset.clips.push(clip);
+            asset.clips.len() - 1
+        };
+        asset.active_clip = idx;
+        let cur_mesh = self
+            .graph
+            .meshes
+            .get(self.graph.nodes[node].mesh)
+            .ok_or_else(|| "node mesh missing".to_owned())?
+            .clone();
+        self.commit_rig_update(node, cur_mesh, asset);
+        Ok(idx)
+    }
+
+    /// Adds or replaces a keyframe on `clip` of `node`. One undo step.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_rig_keyframe(
+        &mut self,
+        node: usize,
+        clip_idx: usize,
+        joint: usize,
+        target: ChannelTarget,
+        time: f32,
+        value: KeyValue,
+        interp: Interpolation,
+    ) -> Result<(), String> {
+        let mut asset = self
+            .rig_asset(node)
+            .ok_or_else(|| "node has no rig".to_owned())?
+            .clone();
+        if joint >= asset.skeleton.joints.len() {
+            return Err(format!("joint {joint} out of range"));
+        }
+        let clip = asset
+            .clips
+            .get_mut(clip_idx)
+            .ok_or_else(|| format!("clip {clip_idx} out of range"))?;
+        match (target, value) {
+            (ChannelTarget::Translation, KeyValue::Vec3(v)) => {
+                clip.set_translation_key(joint, time, v, interp)?;
+            }
+            (ChannelTarget::Scale, KeyValue::Vec3(v)) => {
+                clip.set_scale_key(joint, time, v, interp)?;
+            }
+            (ChannelTarget::Rotation, KeyValue::Quat(q)) => {
+                clip.set_rotation_key(joint, time, q, interp)?;
+            }
+            _ => return Err("keyframe value type does not match channel target".to_owned()),
+        }
+        let rest = self
+            .graph
+            .meshes
+            .get(asset.rest_mesh)
+            .ok_or_else(|| "rest mesh missing".to_owned())?
+            .clone();
+        let mesh = if let Some(w) = &asset.weights {
+            let pose = asset.current_pose();
+            skin_mesh(&rest, &asset.skeleton, w, &pose, asset.skin_mode)?
+        } else {
+            rest
+        };
+        self.commit_rig_update(node, mesh, asset);
+        Ok(())
+    }
+
+    /// Sets active clip / playback time / skinning mode and optionally arms live playback.
+    /// Always records a single atomic undo step.
+    pub fn set_rig_time(
+        &mut self,
+        node: usize,
+        clip_idx: Option<usize>,
+        time: f32,
+        mode: Option<SkinMode>,
+        playing: Option<bool>,
+    ) -> Result<f32, String> {
+        if !time.is_finite() {
+            return Err("animation time must be finite".to_owned());
+        }
+        let mut asset = self
+            .rig_asset(node)
+            .ok_or_else(|| "node has no rig".to_owned())?
+            .clone();
+        if let Some(ci) = clip_idx {
+            if ci >= asset.clips.len() {
+                return Err(format!("clip {ci} out of range"));
+            }
+            asset.active_clip = ci;
+        }
+        if let Some(m) = mode {
+            asset.skin_mode = m;
+            self.rig.skin_mode = m;
+        }
+        if playing == Some(true) && asset.weights.is_none() {
+            return Err("run skin_mesh before starting playback".to_owned());
+        }
+        asset.time = time.max(0.0);
+        let rest = self
+            .graph
+            .meshes
+            .get(asset.rest_mesh)
+            .ok_or_else(|| "rest mesh missing".to_owned())?
+            .clone();
+        let mesh = if let Some(w) = &asset.weights {
+            let pose = asset.current_pose();
+            skin_mesh(&rest, &asset.skeleton, w, &pose, asset.skin_mode)?
+        } else {
+            rest
+        };
+        let applied = asset.time;
+        let new_slot = self.commit_rig_update(node, mesh, asset);
+        if playing == Some(true) {
+            self.rig.play_node = Some(node);
+            self.rig.play_slot = Some(new_slot);
+            self.rig.playing = true;
+            self.rig.last_tick = Some(Instant::now());
+            self.rig.deform_dirty = true;
+        }
+        Ok(applied)
+    }
+
+    /// Exports the rigged, skinned & animated node as a glTF 2.0 `.glb`.
+    pub fn export_animated_node_glb(
+        &self,
+        node: usize,
+        path: &Path,
+        aspect: f32,
+    ) -> Result<usize, String> {
+        let n = self
+            .graph
+            .nodes
+            .get(node)
+            .ok_or_else(|| format!("no node {node}"))?;
+        let asset = self
+            .rig
+            .assets
+            .get(&n.mesh)
+            .ok_or_else(|| "node has no rig".to_owned())?;
+        let weights = asset
+            .weights
+            .as_ref()
+            .ok_or_else(|| "node has no skin weights (run skin_mesh first)".to_owned())?;
+        let rest_mesh = self
+            .graph
+            .meshes
+            .get(asset.rest_mesh)
+            .ok_or_else(|| "rest mesh missing".to_owned())?;
+        let mat = self
+            .graph
+            .materials
+            .get(n.material as usize)
+            .ok_or_else(|| "node has no material".to_owned())?;
+
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+        let bytes = export_animated_glb(
+            rest_mesh,
+            mat,
+            &self.graph.textures,
+            &asset.skeleton,
+            weights,
+            &asset.clips,
+            Transform::default(),
+            Some((&self.graph.camera, aspect)),
+        )?;
+        std::fs::write(path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(bytes.len())
+    }
+}

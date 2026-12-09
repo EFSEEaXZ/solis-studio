@@ -12,6 +12,7 @@ pub mod bake;
 pub mod bake_raster;
 pub mod decimate;
 pub mod glb;
+mod glb_anim;
 mod quadric;
 pub mod tangent;
 pub mod uv;
@@ -22,6 +23,6 @@ pub use bake::{bake_maps, BakeConfig, BakeStats, BakedMaps};
 pub use decimate::{
     compute_smooth_normals, decimate, generate_lods, DecimateConfig, DecimateStats, LodLevel,
 };
-pub use glb::{export_game_glb, export_scene_glb};
+pub use glb::{export_animated_glb, export_game_glb, export_scene_glb};
 pub use tangent::compute_tangents;
 pub use uv::{count_uv_overlaps, unwrap_uv, UvConfig, UvStats};

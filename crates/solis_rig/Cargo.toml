@@ -1,0 +1,20 @@
+[package]
+name = "solis_rig"
+description = "Skeleton rigging, bone-heat auto-skinning, LBS/DQS deformation and skeletal animation for Solis Studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+solis_core.workspace = true
+glam.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+solis_model.workspace = true
+
+[lints]
+workspace = true

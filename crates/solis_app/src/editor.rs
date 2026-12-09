@@ -28,6 +28,10 @@ pub mod model;
 mod physics;
 #[path = "editor_project.rs"]
 mod project;
+#[path = "editor_rig.rs"]
+pub mod rig;
+#[path = "editor_rig_sync.rs"]
+mod rig_sync;
 #[path = "editor_sculpt.rs"]
 pub mod sculpt;
 
@@ -51,6 +55,8 @@ pub struct Editor {
     pub hair: hair::HairState,
     /// Game-ready asset pipeline (decimate, UV, GPU bake, .glb export).
     pub gamedev: gamedev::GameDevState,
+    /// Skeleton rigging, bone-heat auto-skinning and live animation playback.
+    pub rig: rig::RigState,
     /// CSG of each mesh made in Studio (aligned with `graph.meshes`).
     mesh_csg: Vec<Option<Csg>>,
     drag: Option<(Drag, EditState)>,
@@ -84,6 +90,7 @@ impl Editor {
             sculpt: Default::default(),
             hair: Default::default(),
             gamedev: Default::default(),
+            rig: Default::default(),
             pick: None,
             drag: None,
             geometry_dirty: false,
@@ -184,6 +191,7 @@ impl Editor {
     fn after_history(&mut self, ok: bool, before: &EditState) -> bool {
         if ok {
             self.phys.discard();
+            self.rig.stop();
             self.drag = None;
             self.mark_changed(before);
             self.gesture += 1;
@@ -313,6 +321,7 @@ impl Editor {
         if let Some(t) = self.selected_transform() {
             gizmo::draw(&painter, view, self.mode, &t, self.hot_axis, ppp);
         }
+        self.draw_rig_overlay(&painter, view, ppp);
     }
 
     /// Pushes pending edits to the tracer (restarts accumulation when anything changed).
@@ -328,8 +337,12 @@ impl Editor {
             self.textures_dirty = false;
             self.materials_dirty = true;
         }
+        if self.sync_rig(ctx, tracer)? {
+            return Ok(());
+        }
         if self.geometry_dirty {
             self.phys.bvh = None;
+            self.rig.invalidate_gpu();
             let t0 = Instant::now();
             self.bvh_ms = tracer.update_geometry(ctx, &self.graph.bake_geometry())?;
             self.update_ms = t0.elapsed().as_secs_f64() * 1e3;

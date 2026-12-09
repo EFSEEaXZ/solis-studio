@@ -1,0 +1,214 @@
+//! Compact `RIG & ANIM` section of the Studio inspector: preset selection, Auto-Rig,
+//! Auto-Skin, LBS/DQS mode, clip picker, Play/Pause, time scrubber and animated `.glb` export.
+
+use std::path::PathBuf;
+
+use egui::{Color32, DragValue, RichText};
+use solis_core::glam::Vec3;
+use solis_rig::{RigPreset, SkinConfig, SkinMode};
+
+use crate::editor::Editor;
+use crate::outliner::header;
+
+pub fn rig_section(ui: &mut egui::Ui, ed: &mut Editor, aspect: f32) {
+    header(ui, "RIG & ANIM");
+    let Some(sel) = ed.selected.filter(|&i| i < ed.graph.nodes.len()) else {
+        ui.label(
+            RichText::new("Select a mesh to rig & animate")
+                .small()
+                .color(Color32::from_gray(140)),
+        );
+        return;
+    };
+
+    // 1. Preset selector + Auto-Rig
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt("rig_preset")
+            .selected_text(ed.rig.preset.label())
+            .width(84.0)
+            .show_ui(ui, |ui| {
+                for p in RigPreset::ALL {
+                    ui.selectable_value(&mut ed.rig.preset, p, p.label());
+                }
+            });
+        if ui.button("Auto-Rig").clicked() {
+            ed.rig.status = Some(match ed.auto_rig_node(sel, ed.rig.preset) {
+                Ok(n) => format!("rigged ({n} joints)"),
+                Err(e) => format!("error: {e}"),
+            });
+        }
+    });
+
+    let Some(info) = ed.rig_asset(sel).map(|a| {
+        let j_names: Vec<String> = a.skeleton.joints.iter().map(|j| j.name.clone()).collect();
+        let j_pos = a.skeleton.world_rest_positions();
+        (
+            a.skeleton.joints.len(),
+            a.weights.is_some(),
+            a.clips.iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
+            a.active_clip,
+            a.active_duration(),
+            a.time,
+            a.skin_mode,
+            j_names,
+            j_pos,
+        )
+    }) else {
+        if let Some(s) = &ed.rig.status {
+            ui.label(RichText::new(s).small().color(Color32::from_gray(150)));
+        }
+        return;
+    };
+
+    let (
+        joints,
+        has_weights,
+        clip_names,
+        mut active_clip,
+        duration,
+        mut time,
+        mut skin_mode,
+        joint_names,
+        joint_pos,
+    ) = info;
+
+    ui.label(
+        RichText::new(format!(
+            "{joints} joints · Skin: {} · {:.1} ms",
+            if has_weights { "ok" } else { "none" },
+            ed.rig.last_refit_ms
+        ))
+        .small()
+        .monospace()
+        .color(Color32::from_gray(175)),
+    );
+
+    // 2. Joint editor (move rest joint)
+    if !joint_names.is_empty() {
+        ed.rig.selected_joint = ed.rig.selected_joint.min(joint_names.len() - 1);
+        let j_idx = ed.rig.selected_joint;
+        let j_label = joint_names[j_idx].clone();
+        egui::ComboBox::from_id_salt("rig_joint")
+            .selected_text(j_label)
+            .width(120.0)
+            .show_ui(ui, |ui| {
+                for (idx, name) in joint_names.iter().enumerate() {
+                    ui.selectable_value(&mut ed.rig.selected_joint, idx, name);
+                }
+            });
+        let mut jp = joint_pos[j_idx].to_array();
+        let prev = jp;
+        ui.horizontal(|ui| {
+            for (axis, lbl) in ["X", "Y", "Z"].iter().enumerate() {
+                ui.label(RichText::new(*lbl).small());
+                ui.add(DragValue::new(&mut jp[axis]).speed(0.005).max_decimals(3));
+            }
+        });
+        if jp != prev {
+            if let Err(e) = ed.move_rig_joint(sel, j_idx, Vec3::from(jp), false) {
+                ed.rig.status = Some(format!("error: {e}"));
+            }
+        }
+    }
+
+    // 3. Auto-Skin + LBS/DQS mode
+    ui.horizontal(|ui| {
+        if ui.button("Auto-Skin").clicked() {
+            ed.rig.status = Some(match ed.skin_rig_node(sel, &SkinConfig::default()) {
+                Ok(st) => format!(
+                    "skinned ({:.0} ms, {:.1} avg inf)",
+                    st.elapsed_ms, st.avg_influences
+                ),
+                Err(e) => format!("error: {e}"),
+            });
+        }
+        let prev_mode = skin_mode;
+        egui::ComboBox::from_id_salt("rig_skin_mode")
+            .selected_text(skin_mode.label())
+            .width(54.0)
+            .show_ui(ui, |ui| {
+                for m in SkinMode::ALL {
+                    ui.selectable_value(&mut skin_mode, m, m.label());
+                }
+            });
+        if skin_mode != prev_mode {
+            ed.rig.skin_mode = skin_mode;
+            if has_weights {
+                let _ = ed.rig_scrub_live(sel, None, time, Some(skin_mode));
+            }
+        }
+    });
+
+    // 3. Clip picker + Play / Pause / Reset
+    if !clip_names.is_empty() {
+        let cur_name = clip_names
+            .get(active_clip)
+            .map_or("Clip", String::as_str)
+            .to_owned();
+        let prev_clip = active_clip;
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("rig_clip")
+                .selected_text(&cur_name)
+                .width(74.0)
+                .show_ui(ui, |ui| {
+                    for (idx, name) in clip_names.iter().enumerate() {
+                        ui.selectable_value(&mut active_clip, idx, name);
+                    }
+                });
+            let is_playing = ed.rig.playing && ed.rig.play_node == Some(sel);
+            let play_label = if is_playing { "Pause" } else { "Play" };
+            if ui
+                .add_enabled(has_weights, egui::Button::new(play_label))
+                .clicked()
+            {
+                if let Err(e) = ed.rig_set_playing(sel, !is_playing) {
+                    ed.rig.status = Some(format!("error: {e}"));
+                }
+            }
+            if ui
+                .add_enabled(has_weights, egui::Button::new("0"))
+                .on_hover_text("Reset time to 0")
+                .clicked()
+            {
+                let _ = ed.rig_set_playing(sel, false);
+                let _ = ed.rig_scrub_live(sel, Some(active_clip), 0.0, None);
+            }
+        });
+        if active_clip != prev_clip && has_weights {
+            let _ = ed.rig_scrub_live(sel, Some(active_clip), 0.0, None);
+        }
+
+        // 4. Time scrubber
+        let prev_time = time;
+        ui.add_enabled_ui(has_weights, |ui| {
+            ui.add(
+                egui::Slider::new(&mut time, 0.0..=duration)
+                    .step_by(0.01)
+                    .text("t"),
+            );
+        });
+        if (time - prev_time).abs() > 1e-5 && has_weights {
+            let _ = ed.rig_set_playing(sel, false);
+            let _ = ed.rig_scrub_live(sel, Some(active_clip), time, None);
+        }
+    }
+
+    ui.checkbox(&mut ed.rig.show_skeleton, "Show skeleton");
+
+    // 5. Export Animated .glb
+    ui.add(egui::TextEdit::singleline(&mut ed.rig.export_path).desired_width(f32::INFINITY));
+    if ui
+        .add_enabled(has_weights, egui::Button::new("Export Animated .glb"))
+        .clicked()
+    {
+        let p = PathBuf::from(&ed.rig.export_path);
+        ed.rig.status = Some(match ed.export_animated_node_glb(sel, &p, aspect) {
+            Ok(bytes) => format!("wrote {} ({:.1} KB)", p.display(), bytes as f64 / 1024.0),
+            Err(e) => format!("error: {e}"),
+        });
+    }
+
+    if let Some(s) = &ed.rig.status {
+        ui.label(RichText::new(s).small().color(Color32::from_gray(150)));
+    }
+}

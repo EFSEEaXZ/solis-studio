@@ -308,6 +308,7 @@ pub fn editor_tool(ed: &mut Editor, tool: &str, args: &Value, at: Vec3) -> Optio
                 .or_else(|| crate::live_sculpt::sculpt_tool(ed, tool, args))
                 .or_else(|| crate::live_hair::hair_tool(ed, tool, args))
                 .or_else(|| crate::live_gamedev::gamedev_tool(ed, tool, args))
+                .or_else(|| crate::live_rig::rig_tool(ed, tool, args))
         }
     })
 }

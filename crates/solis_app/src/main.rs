@@ -7,6 +7,7 @@ mod demo_cloth;
 mod demo_fluid;
 mod demo_fracture;
 mod demo_hair;
+mod demo_rig;
 mod demo_sculpt;
 mod diff_cmd;
 mod editor;
@@ -24,6 +25,7 @@ mod live_fluid;
 mod live_gamedev;
 mod live_hair;
 mod live_physics;
+mod live_rig;
 mod live_sculpt;
 mod mcp;
 mod mcp_live;
@@ -38,6 +40,8 @@ mod physics_panel_fluid;
 mod physics_sim;
 mod presets;
 mod project;
+mod rig_cmd;
+mod rig_panel;
 mod scenes;
 mod sculpt_panel;
 mod sequence;
@@ -79,6 +83,7 @@ fn run() -> Result<()> {
             Ok(())
         }
         cli::Command::GameAsset(opts, g) => gamedev_cmd::run(&opts, &g),
+        cli::Command::RigAsset(opts, r) => rig_cmd::run(&opts, &r),
     }
 }
 

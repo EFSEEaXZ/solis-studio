@@ -16,13 +16,14 @@ USAGE:
   solis dump-scene [--scene cornell] -o scene.json
   solis export-glb [--scene lamp] -o scene.glb     scene (glTF, cornell, lamp) to binary glTF
   solis game-asset [--scene sculpt] -o asset.glb   decimate + UV + GPU bake + game-ready .glb
+  solis rig-asset [--scene rig] -o anim.glb        auto-rig + bone-heat skin + starter clips + animated .glb
   solis sequence shot.json -o DIR              animated shot (camera path, physics, slow motion) to PNG frames
   solis diff ours.png reference.png -o diff.png [--compare side.png] [--stats diff.json] [--gain 4]
   solis mcp [--live]                           MCP server on stdio (render, scene_info, diff;
                                                --live adds the Studio tools of an open window)
 
 OPTIONS:
-  --scene NAME|PATH  built-in cornell, lamp, hero, fracture, cloth, fluid, sculpt, hair or a .glb / .gltf file [default: cornell]
+  --scene NAME|PATH  built-in cornell, lamp, hero, fracture, cloth, fluid, sculpt, hair, rig or a .glb / .gltf file [default: cornell]
   --width W          image / window width                   [default: 512]
   --height H         image / window height                  [default: 512]
   --max-bounces D    path length limit                      [default: 12]
@@ -152,6 +153,7 @@ pub enum Command {
     DumpScene(RenderOpts, PathBuf),
     ExportGlb(RenderOpts, PathBuf),
     GameAsset(RenderOpts, crate::gamedev_cmd::GameAssetOpts),
+    RigAsset(RenderOpts, crate::rig_cmd::RigAssetOpts),
     /// Shot file and output directory of `solis sequence`.
     Sequence(PathBuf, PathBuf),
     Diff(DiffOpts),
@@ -199,6 +201,11 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
     let mut ao_samples: u32 = 64;
     let mut maps_dir: Option<PathBuf> = None;
     let mut side_by_side: Option<PathBuf> = None;
+    let mut rig_preset = solis_rig::RigPreset::Humanoid;
+    let mut rig_clip = solis_rig::StarterClip::Walk;
+    let mut skin_mode = solis_rig::SkinMode::DualQuaternion;
+    let mut contact_sheet: Option<PathBuf> = None;
+    let mut weights_preview: Option<PathBuf> = None;
     let mut positional: Vec<String> = Vec::new();
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
@@ -268,6 +275,26 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
             "--ao-samples" => ao_samples = num("--ao-samples", &value("--ao-samples")?)?,
             "--maps-dir" => maps_dir = Some(PathBuf::from(value("--maps-dir")?)),
             "--side-by-side" => side_by_side = Some(PathBuf::from(value("--side-by-side")?)),
+            "--preset" => {
+                let v = value("--preset")?;
+                rig_preset = solis_rig::RigPreset::parse(&v).with_context(|| {
+                    format!("unknown rig preset '{v}' (humanoid|quadruped|chain)")
+                })?;
+            }
+            "--clip" => {
+                let v = value("--clip")?;
+                rig_clip = solis_rig::StarterClip::parse(&v)
+                    .with_context(|| format!("unknown clip '{v}' (idle|walk|wave)"))?;
+            }
+            "--skin-mode" => {
+                let v = value("--skin-mode")?;
+                skin_mode = solis_rig::SkinMode::parse(&v)
+                    .with_context(|| format!("unknown skin mode '{v}' (lbs|dqs)"))?;
+            }
+            "--contact-sheet" => contact_sheet = Some(PathBuf::from(value("--contact-sheet")?)),
+            "--weights-preview" => {
+                weights_preview = Some(PathBuf::from(value("--weights-preview")?))
+            }
             s if s.starts_with('-') => bail!("unknown option '{s}'\n\n{USAGE}"),
             s => positional.push(s.to_owned()),
         }
@@ -299,6 +326,22 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
                     output: out,
                     maps_dir,
                     side_by_side,
+                },
+            ))
+        }
+        Some("rig-asset") => {
+            let out = output.context("rig-asset needs -o animated.glb")?;
+            Ok(Command::RigAsset(
+                opts,
+                crate::rig_cmd::RigAssetOpts {
+                    node: node_name,
+                    preset: rig_preset,
+                    clip: rig_clip,
+                    skin_mode,
+                    samples: samples.max(1),
+                    output: out,
+                    contact_sheet,
+                    weights_preview,
                 },
             ))
         }
