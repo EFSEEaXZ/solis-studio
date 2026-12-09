@@ -15,6 +15,7 @@ USAGE:
   solis --headless --samples N -o out.png      offline render (+ out.json stats)
   solis dump-scene [--scene cornell] -o scene.json
   solis export-glb [--scene lamp] -o scene.glb     scene (glTF, cornell, lamp) to binary glTF
+  solis game-asset [--scene sculpt] -o asset.glb   decimate + UV + GPU bake + game-ready .glb
   solis sequence shot.json -o DIR              animated shot (camera path, physics, slow motion) to PNG frames
   solis diff ours.png reference.png -o diff.png [--compare side.png] [--stats diff.json] [--gain 4]
   solis mcp [--live]                           MCP server on stdio (render, scene_info, diff;
@@ -150,6 +151,7 @@ pub enum Command {
     Headless(RenderOpts, HeadlessOpts),
     DumpScene(RenderOpts, PathBuf),
     ExportGlb(RenderOpts, PathBuf),
+    GameAsset(RenderOpts, crate::gamedev_cmd::GameAssetOpts),
     /// Shot file and output directory of `solis sequence`.
     Sequence(PathBuf, PathBuf),
     Diff(DiffOpts),
@@ -189,6 +191,14 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
     let mut output: Option<PathBuf> = None;
     let mut compare: Option<PathBuf> = None;
     let mut stats: Option<PathBuf> = None;
+    let mut node_name: Option<String> = None;
+    let mut target_tris: usize = 3000;
+    let mut lods: Vec<usize> = Vec::new();
+    let mut resolution: u32 = 1024;
+    let mut margin_px: u32 = 4;
+    let mut ao_samples: u32 = 64;
+    let mut maps_dir: Option<PathBuf> = None;
+    let mut side_by_side: Option<PathBuf> = None;
     let mut positional: Vec<String> = Vec::new();
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
@@ -243,6 +253,21 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
             "-o" | "--output" => output = Some(PathBuf::from(value("-o")?)),
             "--compare" => compare = Some(PathBuf::from(value("--compare")?)),
             "--stats" => stats = Some(PathBuf::from(value("--stats")?)),
+            "--node" => node_name = Some(value("--node")?),
+            "--target-tris" => target_tris = num("--target-tris", &value("--target-tris")?)?,
+            "--lods" => {
+                let s = value("--lods")?;
+                lods = s
+                    .split(',')
+                    .filter(|p| !p.trim().is_empty())
+                    .map(|p| num("--lods", p.trim()))
+                    .collect::<Result<_>>()?;
+            }
+            "--resolution" => resolution = num("--resolution", &value("--resolution")?)?,
+            "--margin" => margin_px = num("--margin", &value("--margin")?)?,
+            "--ao-samples" => ao_samples = num("--ao-samples", &value("--ao-samples")?)?,
+            "--maps-dir" => maps_dir = Some(PathBuf::from(value("--maps-dir")?)),
+            "--side-by-side" => side_by_side = Some(PathBuf::from(value("--side-by-side")?)),
             s if s.starts_with('-') => bail!("unknown option '{s}'\n\n{USAGE}"),
             s => positional.push(s.to_owned()),
         }
@@ -258,6 +283,24 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
         Some("export-glb") => {
             let out = output.context("export-glb needs -o scene.glb")?;
             Ok(Command::ExportGlb(opts, out))
+        }
+        Some("game-asset") => {
+            let out = output.context("game-asset needs -o asset.glb")?;
+            Ok(Command::GameAsset(
+                opts,
+                crate::gamedev_cmd::GameAssetOpts {
+                    node: node_name,
+                    target_tris,
+                    lods,
+                    resolution,
+                    margin_px,
+                    ao_samples,
+                    samples: samples.max(1),
+                    output: out,
+                    maps_dir,
+                    side_by_side,
+                },
+            ))
         }
         Some("sequence") => {
             let [_, shot] = positional.as_slice() else {

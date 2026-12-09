@@ -114,6 +114,9 @@ impl Loader<'_> {
             out.normal_tex = Some(self.texture(nt.texture(), false)?);
             out.normal_scale = nt.scale();
         }
+        if let Some(ot) = m.occlusion_texture() {
+            out.ao_tex = Some(self.texture(ot.texture(), false)?);
+        }
         let strength = m.emissive_strength().unwrap_or(1.0);
         out.emission = Vec3::from(m.emissive_factor()) * strength;
         out.two_sided_emission = true;

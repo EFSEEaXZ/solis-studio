@@ -140,19 +140,19 @@ fn node_json(ed: &Editor, i: usize) -> Value {
     let n = &ed.graph.nodes[i];
     let t = &n.transform;
     let m = ed.graph.materials.get(n.material as usize);
-    let tris = ed
-        .graph
-        .meshes
-        .get(n.mesh)
-        .map_or(0, |m| m.indices.len() / 3);
+    let mesh = ed.graph.meshes.get(n.mesh);
+    let tris = mesh.map_or(0, |m| m.indices.len() / 3);
     json!({
         "index": i, "name": n.name, "visible": n.visible, "triangles": tris,
+        "has_uv": mesh.is_some_and(|m| m.uvs.is_some()),
+        "has_tangents": mesh.is_some_and(|m| m.tangents.is_some()),
         "position": t.position.to_array(), "rotation_deg": t.rotation_deg.to_array(),
         "scale": t.scale.to_array(), "modelled": ed.node_csg(i).is_some(),
         "material": m.map(|m| json!({
             "index": n.material, "name": m.name, "kind": m.kind.name(),
             "base_color": m.albedo.to_array(), "metallic": m.metallic, "roughness": m.roughness,
-            "ior": m.ior, "transmission": m.transmission, "emission": m.emission.to_array()
+            "ior": m.ior, "transmission": m.transmission, "emission": m.emission.to_array(),
+            "has_normal_map": m.normal_tex.is_some(), "has_ao_map": m.ao_tex.is_some()
         }))
     })
 }
@@ -307,6 +307,7 @@ pub fn editor_tool(ed: &mut Editor, tool: &str, args: &Value, at: Vec3) -> Optio
             return crate::live_physics::physics_tool(ed, tool, args)
                 .or_else(|| crate::live_sculpt::sculpt_tool(ed, tool, args))
                 .or_else(|| crate::live_hair::hair_tool(ed, tool, args))
+                .or_else(|| crate::live_gamedev::gamedev_tool(ed, tool, args))
         }
     })
 }

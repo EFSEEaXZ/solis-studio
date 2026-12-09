@@ -83,6 +83,8 @@ pub struct Material {
     pub mr_tex: Option<u32>,
     pub normal_tex: Option<u32>,
     pub normal_scale: f32,
+    /// glTF occlusionTexture (red channel = ambient occlusion, linear).
+    pub ao_tex: Option<u32>,
     /// Beer-Lambert absorption coefficient (1/m) inside transmissive volumes.
     pub absorption: Vec3,
     pub two_sided_emission: bool,
@@ -105,6 +107,7 @@ impl Material {
             mr_tex: None,
             normal_tex: None,
             normal_scale: 1.0,
+            ao_tex: None,
             absorption: Vec3::ZERO,
             two_sided_emission: false,
             hair: HairShading::default(),
@@ -171,7 +174,7 @@ impl Material {
     }
 
     pub fn textures(&self) -> impl Iterator<Item = u32> {
-        [self.base_tex, self.mr_tex, self.normal_tex]
+        [self.base_tex, self.mr_tex, self.normal_tex, self.ao_tex]
             .into_iter()
             .flatten()
     }

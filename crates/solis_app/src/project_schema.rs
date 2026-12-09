@@ -107,6 +107,8 @@ pub struct MaterialV1 {
     pub mr_tex: Option<u32>,
     pub normal_tex: Option<u32>,
     pub normal_scale: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ao_tex: Option<u32>,
     pub absorption: [f32; 3],
     pub two_sided_emission: bool,
     /// v6: Principled Hair inputs (kind `hair`).
@@ -145,6 +147,7 @@ impl From<&Material> for MaterialV1 {
             mr_tex: m.mr_tex,
             normal_tex: m.normal_tex,
             normal_scale: m.normal_scale,
+            ao_tex: m.ao_tex,
             absorption: m.absorption.to_array(),
             two_sided_emission: m.two_sided_emission,
             hair: (m.kind == MaterialKind::Hair).then(|| {
@@ -168,7 +171,7 @@ impl MaterialV1 {
         let Some(kind) = kind_from(&self.kind) else {
             bail!("material '{}': unknown kind '{}'", self.name, self.kind);
         };
-        let refs = [self.base_tex, self.mr_tex, self.normal_tex];
+        let refs = [self.base_tex, self.mr_tex, self.normal_tex, self.ao_tex];
         if refs.into_iter().flatten().any(|t| t as usize >= textures) {
             bail!("material '{}' references a missing texture", self.name);
         }
@@ -185,6 +188,7 @@ impl MaterialV1 {
             mr_tex: self.mr_tex,
             normal_tex: self.normal_tex,
             normal_scale: self.normal_scale,
+            ao_tex: self.ao_tex,
             absorption: Vec3::from(self.absorption),
             two_sided_emission: self.two_sided_emission,
             hair: self

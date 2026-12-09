@@ -81,7 +81,7 @@ pub fn gpu_material(m: &Material) -> GpuMaterial {
         base_tex: m.base_tex.unwrap_or(NONE),
         mr_tex: m.mr_tex.unwrap_or(NONE),
         normal_tex: m.normal_tex.unwrap_or(NONE),
-        pad: 0,
+        ao_tex: m.ao_tex.unwrap_or(NONE),
     }
 }
 
@@ -104,7 +104,7 @@ fn hair_material(m: &Material) -> GpuMaterial {
         base_tex: NONE,
         mr_tex: NONE,
         normal_tex: NONE,
-        pad: 0,
+        ao_tex: NONE,
     }
 }
 
@@ -126,10 +126,12 @@ pub fn build_tables() -> Vec<u32> {
     t
 }
 
-fn pack_textures(scene: &Scene) -> Result<(Vec<GpuTexInfo>, Vec<u32>)> {
+pub(crate) fn pack_textures(
+    textures: &[solis_core::scene::Texture],
+) -> Result<(Vec<GpuTexInfo>, Vec<u32>)> {
     let mut infos = Vec::new();
     let mut texels = Vec::new();
-    for tex in &scene.textures {
+    for tex in textures {
         let n = tex.width as usize * tex.height as usize;
         if tex.rgba8.len() != n * 4 || n == 0 {
             bail!(
@@ -166,7 +168,7 @@ fn pack_textures(scene: &Scene) -> Result<(Vec<GpuTexInfo>, Vec<u32>)> {
 pub fn pack_scene(scene: &Scene) -> Result<PackedScene> {
     let (tris, tri_attrs) = scene.flatten()?;
     let g = pack_tris(&tris, &tri_attrs, &scene.materials);
-    let (tex_infos, texels) = pack_textures(scene)?;
+    let (tex_infos, texels) = pack_textures(&scene.textures)?;
     Ok(PackedScene {
         triangles: g.triangles,
         attrs: g.attrs,

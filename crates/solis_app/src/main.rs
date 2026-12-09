@@ -11,6 +11,8 @@ mod demo_sculpt;
 mod diff_cmd;
 mod editor;
 mod editor_ops;
+mod gamedev_cmd;
+mod gamedev_panel;
 mod gizmo;
 mod hair_build;
 mod hair_panel;
@@ -19,6 +21,7 @@ mod inspector;
 mod live;
 mod live_cloth;
 mod live_fluid;
+mod live_gamedev;
 mod live_hair;
 mod live_physics;
 mod live_sculpt;
@@ -68,12 +71,14 @@ fn run() -> Result<()> {
         cli::Command::ExportGlb(opts, out) => {
             let graph = solis_core::graph::SceneGraph::from_scene(scenes::load_scene_for(&opts)?);
             let aspect = opts.width as f32 / opts.height.max(1) as f32;
-            let bytes = solis_model::export_glb(&graph, aspect).map_err(anyhow::Error::msg)?;
+            let bytes =
+                solis_gamedev::export_scene_glb(&graph, aspect).map_err(anyhow::Error::msg)?;
             std::fs::write(&out, &bytes)
                 .with_context(|| format!("cannot write {}", out.display()))?;
             println!("{} bytes written to {}", bytes.len(), out.display());
             Ok(())
         }
+        cli::Command::GameAsset(opts, g) => gamedev_cmd::run(&opts, &g),
     }
 }
 

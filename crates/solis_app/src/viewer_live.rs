@@ -105,6 +105,9 @@ impl State {
                     "rotation_deg": self.settings.env_rotation}),
                 )
             }
+            "bake_maps" => {
+                crate::live_gamedev::bake_maps_tool(&mut self.editor, &self.gpu.ctx, args)
+            }
             other => bail!("unknown live tool '{other}'"),
         }
     }

@@ -17,6 +17,7 @@ solis_phys.workspace = true
 solis_fluid.workspace = true
 solis_sculpt.workspace = true
 solis_hair.workspace = true
+solis_gamedev.workspace = true
 wgpu.workspace = true
 winit.workspace = true
 egui.workspace = true

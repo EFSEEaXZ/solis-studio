@@ -1889,6 +1889,7 @@ dependencies = [
  "serde_json",
  "solis_core",
  "solis_fluid",
+ "solis_gamedev",
  "solis_gpu",
  "solis_hair",
  "solis_model",
@@ -1918,6 +1919,26 @@ dependencies = [
  "bytemuck",
  "glam",
  "pollster",
+ "wgpu",
+]
+
+[[package]]
+name = "solis_gamedev"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "glam",
+ "gltf",
+ "image",
+ "naga",
+ "pollster",
+ "serde",
+ "serde_json",
+ "solis_core",
+ "solis_gpu",
+ "solis_model",
+ "solis_sculpt",
  "wgpu",
 ]
 

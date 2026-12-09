@@ -5,7 +5,7 @@
 use solis_core::glam::{Quat, Vec3};
 use solis_core::graph::Transform;
 use solis_core::scene::Material;
-use solis_model::{export_glb, mesh_csg, Blend, Csg, Primitive, Xform};
+use solis_model::{mesh_csg, Blend, Csg, Primitive, Xform};
 
 use super::Editor;
 
@@ -208,9 +208,9 @@ impl Editor {
         Ok(())
     }
 
-    /// Writes the visible scene as .glb; returns the byte count.
+    /// Writes the visible scene as .glb (with tangents and embedded PNG textures); returns bytes.
     pub fn export_glb(&self, path: &std::path::Path, aspect: f32) -> Result<usize, String> {
-        let bytes = export_glb(&self.graph, aspect)?;
+        let bytes = solis_gamedev::export_scene_glb(&self.graph, aspect)?;
         std::fs::write(path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(bytes.len())
     }

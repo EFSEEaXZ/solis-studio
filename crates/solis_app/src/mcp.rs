@@ -300,7 +300,7 @@ fn scene_info(args: &Value) -> Result<Value> {
         .iter()
         .map(|m| json!({"name": m.name, "kind": m.kind.name(), "base": m.albedo.to_array(),
             "metallic": m.metallic, "roughness": m.roughness, "transmission": m.transmission,
-            "emission": m.emission.to_array(), "textured": m.base_tex.is_some() || m.normal_tex.is_some()}))
+            "emission": m.emission.to_array(), "textured": m.base_tex.is_some() || m.normal_tex.is_some() || m.ao_tex.is_some()}))
         .collect();
     let info = json!({
         "scene": opts.scene,

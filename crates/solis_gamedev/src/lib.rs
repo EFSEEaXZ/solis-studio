@@ -1,0 +1,27 @@
+//! solis_gamedev: Game-Ready Asset Pipeline for Solis Studio.
+//!
+//! Turns any high-poly sculpt or CSG mesh into a game-ready binary glTF (`.glb`) for
+//! Bevy / Unreal / Godot:
+//! - Quadric Error Metrics (QEM) decimation with boundary/crease preservation & LOD chains,
+//! - Automatic UV unwrapping into [0, 1]^2 with LSCM, MaxRects packing & honest pixel padding,
+//! - MikkTSpace-compatible tangent space (glTF 2.0 / OpenGL green-up),
+//! - GPU WGSL baking (Tangent-Space Normal, Ambient Occlusion, Curvature) with edge dilation,
+//! - Self-contained `.glb` export with embedded PNG maps.
+
+pub mod bake;
+pub mod bake_raster;
+pub mod decimate;
+pub mod glb;
+mod quadric;
+pub mod tangent;
+pub mod uv;
+pub mod uv_charts;
+mod uv_geom;
+
+pub use bake::{bake_maps, BakeConfig, BakeStats, BakedMaps};
+pub use decimate::{
+    compute_smooth_normals, decimate, generate_lods, DecimateConfig, DecimateStats, LodLevel,
+};
+pub use glb::{export_game_glb, export_scene_glb};
+pub use tangent::compute_tangents;
+pub use uv::{count_uv_overlaps, unwrap_uv, UvConfig, UvStats};

@@ -1,0 +1,30 @@
+[package]
+name = "solis_gamedev"
+description = "Game-ready asset pipeline (QEM decimation, auto-UV, GPU WGSL baking, .glb export) for Solis Studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+solis_core.workspace = true
+solis_gpu.workspace = true
+glam.workspace = true
+bytemuck.workspace = true
+wgpu.workspace = true
+pollster.workspace = true
+anyhow.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+naga = { version = "24", features = ["wgsl-in"] }
+solis_model.workspace = true
+solis_sculpt.workspace = true
+gltf.workspace = true
+
+[lints]
+workspace = true

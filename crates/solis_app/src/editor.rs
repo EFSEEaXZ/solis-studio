@@ -16,6 +16,8 @@ use crate::gizmo::{self, Drag, Mode, View};
 
 #[path = "editor_deform.rs"]
 mod deform;
+#[path = "editor_gamedev.rs"]
+pub mod gamedev;
 #[path = "editor_hair.rs"]
 pub mod hair;
 #[path = "editor_lights.rs"]
@@ -47,12 +49,16 @@ pub struct Editor {
     pub sculpt: sculpt::SculptState,
     /// Hair grooms, generator and brush settings.
     pub hair: hair::HairState,
+    /// Game-ready asset pipeline (decimate, UV, GPU bake, .glb export).
+    pub gamedev: gamedev::GameDevState,
     /// CSG of each mesh made in Studio (aligned with `graph.meshes`).
     mesh_csg: Vec<Option<Csg>>,
     drag: Option<(Drag, EditState)>,
     pick: Option<PickIndex>,
     geometry_dirty: bool,
     materials_dirty: bool,
+    textures_dirty: bool,
+    uploaded_textures: usize,
     gesture: u64,
 }
 
@@ -63,6 +69,7 @@ fn emissive_mask(m: &[Material]) -> Vec<bool> {
 impl Editor {
     pub fn new(scene: Scene) -> Self {
         let graph = SceneGraph::from_scene(scene);
+        let uploaded_textures = graph.textures.len();
         Self {
             mesh_csg: vec![None; graph.meshes.len()],
             graph,
@@ -76,10 +83,13 @@ impl Editor {
             phys: Default::default(),
             sculpt: Default::default(),
             hair: Default::default(),
+            gamedev: Default::default(),
             pick: None,
             drag: None,
             geometry_dirty: false,
             materials_dirty: false,
+            textures_dirty: false,
+            uploaded_textures,
             gesture: 0,
         }
     }
@@ -311,6 +321,13 @@ impl Editor {
             return Ok(());
         }
         self.sculpt_flush();
+        self.flush_pending_bake(ctx);
+        if self.textures_dirty || self.uploaded_textures != self.graph.textures.len() {
+            tracer.update_textures(ctx, &self.graph.textures)?;
+            self.uploaded_textures = self.graph.textures.len();
+            self.textures_dirty = false;
+            self.materials_dirty = true;
+        }
         if self.geometry_dirty {
             self.phys.bvh = None;
             let t0 = Instant::now();

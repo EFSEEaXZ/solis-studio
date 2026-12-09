@@ -30,6 +30,7 @@ pub fn is_live_tool(name: &str) -> bool {
         || crate::live_physics::PHYSICS_TOOLS.contains(&name)
         || crate::live_sculpt::SCULPT_TOOLS.contains(&name)
         || crate::live_hair::HAIR_TOOLS.contains(&name)
+        || crate::live_gamedev::GAMEDEV_TOOLS.contains(&name)
 }
 
 pub struct LiveClient {
@@ -147,5 +148,6 @@ pub fn live_tools() -> Vec<Value> {
     out.extend(physics);
     out.extend(crate::live_sculpt::sculpt_schemas(&node));
     out.extend(crate::live_hair::hair_schemas(&node));
+    out.extend(crate::live_gamedev::gamedev_schemas(&node));
     out
 }

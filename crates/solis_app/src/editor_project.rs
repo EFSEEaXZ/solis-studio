@@ -38,7 +38,12 @@ impl Editor {
         let tex_off = self.graph.textures.len() as u32;
         let mat_off = self.graph.materials.len() as u32;
         for mut m in scene.materials {
-            for t in [&mut m.base_tex, &mut m.mr_tex, &mut m.normal_tex] {
+            for t in [
+                &mut m.base_tex,
+                &mut m.mr_tex,
+                &mut m.normal_tex,
+                &mut m.ao_tex,
+            ] {
                 *t = t.map(|i| i + tex_off);
             }
             self.graph.materials.push(m);

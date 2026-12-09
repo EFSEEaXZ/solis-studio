@@ -7,10 +7,10 @@ use std::time::Instant;
 
 use anyhow::Result;
 use solis_core::bvh::Bvh;
-use solis_core::scene::{Material, Scene};
+use solis_core::scene::{Material, Scene, Texture};
 
 use crate::context::GpuContext;
-use crate::pack::{gpu_material, order_tris, pack_geometry};
+use crate::pack::{gpu_material, order_tris, pack_geometry, pack_textures};
 use crate::tracer::{env_prob, storage, PathTracer};
 
 /// Timings of one refit update in milliseconds.
@@ -96,6 +96,25 @@ impl PathTracer {
         }
         let packed: Vec<_> = materials.iter().map(gpu_material).collect();
         self.scene_bufs[2] = storage(&ctx.device, "materials", bytemuck::cast_slice(&packed));
+        self.rebind(ctx)?;
+        self.reset();
+        Ok(())
+    }
+
+    /// Replaces the uploaded texture atlas (used when baking maps or importing textured assets
+    /// live in Studio) and restarts accumulation.
+    pub fn update_textures(&mut self, ctx: &GpuContext, textures: &[Texture]) -> Result<()> {
+        let (infos, texels) = pack_textures(textures)?;
+        let texel_bytes = texels.len() as u64 * 4;
+        let limit = u64::from(ctx.device.limits().max_storage_buffer_binding_size);
+        if texel_bytes > limit {
+            anyhow::bail!("textures need {texel_bytes} bytes, binding limit is {limit}");
+        }
+        self.scene_bufs[5] = storage(&ctx.device, "tex_infos", bytemuck::cast_slice(&infos));
+        self.scene_bufs[6] = storage(&ctx.device, "texels", bytemuck::cast_slice(&texels));
+        self.params.tex_count = textures.len() as u32;
+        self.stats.textures = textures.len() as u32;
+        self.stats.texture_bytes = texels.len() * 4;
         self.rebind(ctx)?;
         self.reset();
         Ok(())

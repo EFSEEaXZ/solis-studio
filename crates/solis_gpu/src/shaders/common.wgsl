@@ -47,7 +47,7 @@ struct Material {
     emission: vec3<f32>, flags: u32,
     absorb: vec3<f32>, ior: f32,
     metallic: f32, roughness: f32, transmission: f32, normal_scale: f32,
-    base_tex: u32, mr_tex: u32, normal_tex: u32, pad: u32,
+    base_tex: u32, mr_tex: u32, normal_tex: u32, ao_tex: u32,
 }
 
 struct Light { tri: u32, area: f32, cdf: f32, pad: u32 }

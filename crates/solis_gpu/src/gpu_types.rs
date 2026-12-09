@@ -120,7 +120,7 @@ pub struct GpuMaterial {
     pub base_tex: u32,
     pub mr_tex: u32,
     pub normal_tex: u32,
-    pub pad: u32,
+    pub ao_tex: u32,
 }
 
 /// Emissive triangle with inclusive area CDF for area-proportional light picking.

@@ -172,6 +172,7 @@ pub fn panel(
                     outliner::material_section(ui, ed);
                     crate::physics_panel::physics_section(ui, ed);
                     create_panel::boolean_section(ui, ed, cr);
+                    crate::gamedev_panel::gamedev_section(ui, ed, cr.aspect);
                     create_panel::export_section(ui, ed, cr);
                     settings_sections(ui, width, s, st, ed, &mut act);
                 });
