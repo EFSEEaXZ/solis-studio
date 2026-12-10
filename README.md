@@ -2,17 +2,17 @@
 
 <img src="docs/images/banner.jpg" alt="Solis Studio" width="100%" />
 
-<h3>GPU path tracer and 3D studio in a single Rust executable.</h3>
+<h3>GPU path tracer and game-ready 3D studio in a single Rust executable.</h3>
 
 <p>
-  Model, sculpt, groom, simulate and render, with a live MCP bridge that lets an agent edit the scene you have open.
+  Model, sculpt, groom, rig, animate, generate worlds, bake PBR maps and export game-ready <code>.glb</code> assets, with a live MCP bridge that lets an agent edit the scene you have open.
 </p>
 
 <p>
-  <a href="https://github.com/EFSEEaXZ/solis-studio/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.0-d4a359?style=flat-square&labelColor=111113&logo=github&logoColor=ffffff" alt="Release v1.0.0" /></a>
-  <img src="https://img.shields.io/badge/binary-15.4%20MiB-1c1c20?style=flat-square&labelColor=111113&logo=rust&logoColor=d4a359" alt="15.4 MiB Rust binary" />
+  <a href="https://github.com/EFSEEaXZ/solis-studio/releases/latest"><img src="https://img.shields.io/badge/release-v1.2.0-d4a359?style=flat-square&labelColor=111113&logo=github&logoColor=ffffff" alt="Release v1.2.0" /></a>
+  <img src="https://img.shields.io/badge/binary-18.0%20MiB-1c1c20?style=flat-square&labelColor=111113&logo=rust&logoColor=d4a359" alt="18.0 MiB Rust binary" />
   <img src="https://img.shields.io/badge/gpu-WGSL%20%C2%B7%20wgpu-1c1c20?style=flat-square&labelColor=111113&logo=vulkan&logoColor=d4a359" alt="WGSL wgpu" />
-  <a href="#mcp"><img src="https://img.shields.io/badge/agents-Live%20MCP-1c1c20?style=flat-square&labelColor=111113&logo=modelcontextprotocol&logoColor=d4a359" alt="Live MCP" /></a>
+  <a href="#mcp"><img src="https://img.shields.io/badge/agents-57%20Live%20MCP-1c1c20?style=flat-square&labelColor=111113&logo=modelcontextprotocol&logoColor=d4a359" alt="57 Live MCP Tools" /></a>
   <a href="COMMERCIAL_LICENSE.md"><img src="https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Commercial-1c1c20?style=flat-square&labelColor=111113" alt="Dual License" /></a>
 </p>
 
@@ -43,31 +43,39 @@ https://github.com/user-attachments/assets/88804635-769d-49f6-8797-44ed0ec53c3b
       Principled BSDF subset with GGX energy compensation, smooth Beer-Lambert glass, Chiang hair BSDF, 2D CDF HDRI + NEE/MIS, Owen-scrambled Sobol, A-Trous denoiser.
     </td>
     <td width="50%" valign="top">
-      <p><img src="https://img.shields.io/badge/Studio-Interactive%20Viewport-1c1c20?style=flat-square&labelColor=111113&logo=rust&logoColor=d4a359" alt="Interactive Studio" /></p>
-      Transform gizmo, full undo/redo, Blender hotkeys, <code>.solis</code> projects, drag-and-drop glTF and HDRI loading, material &amp; lighting presets, and five built-in demos.
+      <p><img src="https://img.shields.io/badge/Game%20Assets-QEM%20%2B%20UV%20%2B%20Smart%20PBR-1c1c20?style=flat-square&labelColor=111113&logo=rust&logoColor=d4a359" alt="Game Assets" /></p>
+      Quadric Error Metrics decimation &amp; LOD chains, LSCM auto-UV unwrapping, MikkTSpace tangents, GPU Normal/AO/Curvature baking and procedural Smart PBR Materials (<code>WornSteel</code>, <code>MossyStone</code>, <code>AgedBrass</code>, <code>PaintedMetal</code>, <code>CarvedWood</code>).
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <p><img src="https://img.shields.io/badge/Modelling-CSG%20%26%20SDF%20Sculpt-1c1c20?style=flat-square&labelColor=111113" alt="Modelling and Sculpt" /></p>
-      Parametric SDF/CSG primitives with round and chamfer booleans, binary glTF export, sparse brick SDF sculpting with eight brushes, XYZ symmetry and incremental remeshing.
+      <p><img src="https://img.shields.io/badge/Characters-Rig%20%2B%20IK%20%2B%20Morphs%20%2B%20Retarget-1c1c20?style=flat-square&labelColor=111113" alt="Characters" /></p>
+      Auto-rigging (<code>Humanoid</code>, <code>Quadruped</code>, <code>Chain</code>), bone-heat skinning, LBS &amp; DQS, 2-Bone &amp; FABRIK IK, Foot-Locking, sockets, <code>-colonly</code> hull colliders, 8 facial blendshapes and cross-proportion Mixamo/VRM <code>.glb</code> retargeting.
     </td>
     <td width="50%" valign="top">
-      <p><img src="https://img.shields.io/badge/Simulation-Hair%20%26%20GPU%20Physics-1c1c20?style=flat-square&labelColor=111113" alt="Hair and Physics" /></p>
-      Scalp-masked hair grooms with clumped children and five styling brushes. Rigid bodies with Voronoi fracture, XPBD cloth &amp; soft bodies, and GPU MLS-MPM water and sand.
+      <p><img src="https://img.shields.io/badge/World%20Kit-Terrain%20%2B%20Erosion%20%2B%20Scatter-1c1c20?style=flat-square&labelColor=111113" alt="World Kit" /></p>
+      FBM &amp; ridged heightfields (5 biomes), hydraulic &amp; thermal erosion, 4-channel splatmaps, procedural terrain PBR, Bridson Poisson-disk scatter, modular level blockouts and <code>EXT_mesh_gpu_instancing</code> <code>.glb</code> export.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <p><img src="https://img.shields.io/badge/Agents-Live%20MCP%20Bridge-1c1c20?style=flat-square&labelColor=111113&logo=modelcontextprotocol&logoColor=d4a359" alt="Live MCP Bridge" /></p>
-      Headless stdio MCP server for offline renders, plus a live bridge into the open Studio window sharing the exact same undo stack as the mouse (<code>Ctrl+Z</code> undoes agent edits).
+      <p><img src="https://img.shields.io/badge/Modelling%20%26%20Sim-SDF%20%2B%20Hair%20%2B%20Physics-1c1c20?style=flat-square&labelColor=111113" alt="Modelling and Simulation" /></p>
+      CSG primitives with round/chamfer booleans, sparse brick SDF sculpting (8 brushes, XYZ symmetry), scalp-masked Bezier hair grooms, Voronoi fracture, XPBD cloth/soft bodies and GPU MLS-MPM fluids.
     </td>
     <td width="50%" valign="top">
-      <p><img src="https://img.shields.io/badge/Ownership-100%25%20Yours-d4a359?style=flat-square&labelColor=111113" alt="100% Yours" /></p>
-      Every render, <code>.glb</code>, <code>.solis</code> project, sculpt, groom and simulation belongs <strong>100% to you</strong>: commercial or not, zero royalties, no attribution required. AGPL covers source code only.
+      <p><img src="https://img.shields.io/badge/Agents%20%26%20Ownership-57%20MCP%20Tools-d4a359?style=flat-square&labelColor=111113&logo=modelcontextprotocol&logoColor=ffffff" alt="57 MCP Tools" /></p>
+      57 live MCP tools sharing the interactive Studio undo stack (<code>Ctrl+Z</code> undoes agent edits). Every render, <code>.glb</code> and <code>.solis</code> project belongs <strong>100% to you</strong> with zero royalties.
     </td>
   </tr>
 </table>
+
+<br />
+
+<div align="center">
+  <img src="docs/images/gamedev_v12.jpg" alt="QEM retopo and GPU bake, Smart PBR materials, Auto-rig IK and facial blendshapes, Eroded alpine terrain and ruins" width="100%" />
+  <br />
+  <sub>v1.2 Game-Ready Pipeline: QEM Retopo + GPU Normal/AO Bake &middot; Smart PBR (<code>WornSteel</code> / <code>MossyStone</code>) &middot; Auto-Rig + 2-Bone IK + Sword Socket + Facial Blendshapes &middot; Eroded Alpine Terrain + Scatter + Ruins.</sub>
+</div>
 
 <br />
 
@@ -114,12 +122,12 @@ https://github.com/user-attachments/assets/88804635-769d-49f6-8797-44ed0ec53c3b
 
 | | Solis Studio | Forma | Blender (headless) |
 | --- | --- | --- | --- |
-| Built for | rendering &amp; scene building, people + agents | agent-driven modelling | general 3D production |
-| Agent interface | MCP (offline + live bridge into open editor) | MCP server, Forma-Pipe | Python (`bpy`) scripts |
+| Built for | rendering, game-asset &amp; world production, people + agents | agent-driven modelling | general 3D production |
+| Agent interface | MCP (offline + 57 live tools in open editor) | MCP server, Forma-Pipe | Python (`bpy`) scripts |
 | Renderer | GPU path tracer, validated against Cycles | CPU preview renderer | Cycles, EEVEE |
 | Shared editor | yes, single undo history | no (headless) | no (separate process) |
-| Sculpt, hair, physics | SDF sculpt, hair grooms, rigid, cloth, fluids | not covered | full suite |
-| Distribution | single executable, **15.4 MiB** | single executable, ~1.7 MB | full install |
+| Game pipeline | QEM LODs, Auto-UV, GPU bake, Smart PBR, rig/IK/morphs, terrain | not covered | full suite |
+| Distribution | single executable, **18.0 MiB** | single executable, ~1.7 MB | full install |
 | GPU | required (Vulkan, DX12 or Metal via wgpu) | not required | optional |
 
 <sub>The Forma column reflects its public README as of December 2026; it was not benchmarked here.</sub>
@@ -137,13 +145,17 @@ py -3 tools/fetch_hdri.py        # CC0 studio HDRIs from Poly Haven into assets/
 
 ```bash
 solis                                    # open Studio (Demos menu at the top of the inspector)
-solis --scene hair                       # character bust with a hair groom
+solis --scene rig                        # rigged humanoid ready for skinning, IK and morphs
 solis --headless --scene hero --hdri assets/hdri/brown_photostudio_02_2k.hdr --samples 1024 -o hero.png
-solis --headless --scene fracture --sim-time 0.68 --samples 512 -o fracture.png
-solis export-glb --scene lamp -o lamp.glb
+solis game-asset --scene sculpt -o bust_game.glb --side-by-side compare.png
+solis texture-asset --scene sculpt --preset worn_steel -o bust_pbr.glb --maps-sheet maps.png
+solis rig-asset --scene rig -o anim.glb --contact-sheet poses.png
+solis prefab-asset --scene rig --preset worn_steel -o prefab.glb --contact-sheet action.png
+solis world-asset --preset alpine --blockout ruins -o world.glb --preview world.png --maps-sheet terrain.png
+solis morph-retarget -o char.glb --head-sheet heads.png --retarget-sheet retarget.png
 ```
 
-Built-in scenes: `cornell`, `lamp`, `hero`, `fracture`, `cloth`, `fluid`, `sculpt`, `hair`, `banner`, `logo`, or any `.glb` / `.gltf` file. Run `solis --help` for all flags and hotkeys, or `solis sequence shot.json -o frames/` for Bezier camera paths and true slow-motion physics renders (`time_scale = 0.25` at 60 fps steps physics at 240 Hz). `tools/release_images.py` reproduces the banner and gallery above.
+Built-in scenes: `cornell`, `lamp`, `hero`, `fracture`, `cloth`, `fluid`, `sculpt`, `hair`, `rig`, `banner`, `logo`, or any `.glb` / `.gltf` file. Run `solis --help` for all flags and hotkeys, or `solis sequence shot.json -o frames/` for Bezier camera paths and true slow-motion physics renders (`time_scale = 0.25` at 60 fps steps physics at 240 Hz). `tools/release_images.py` and `tools/release_images_v12.py` reproduce the banner, gallery and v1.2 showcase.
 
 ---
 
@@ -172,14 +184,20 @@ Built-in scenes: `cornell`, `lamp`, `hero`, `fracture`, `cloth`, `fluid`, `sculp
 Requests run on the UI thread through the same editor as the mouse: `get_scene` returns what is on screen, `Ctrl+Z` undoes agent edits, and `render_preview` returns an image once the viewport hits the target sample count.
 
 <details>
-<summary>All 26 live MCP tools</summary>
+<summary>All 57 live MCP tools</summary>
 
 | Group | Tools |
 | --- | --- |
-| Scene | `get_scene`, `add_primitive`, `csg_op`, `set_transform`, `set_material`, `set_hdri`, `set_camera`, `select`, `undo`, `redo`, `render_preview`, `export_glb` |
-| Physics | `add_physics_body`, `fracture_node`, `add_cloth`, `add_soft_body`, `add_fluid_emitter`, `step_physics`, `play_physics`, `reset_physics` |
-| Sculpt | `sculpt_convert`, `sculpt_stroke`, `sculpt_remesh` |
-| Hair | `hair_generate`, `hair_style`, `hair_shading`, `hair_undo` |
+| Scene (12) | `get_scene`, `add_primitive`, `csg_op`, `set_transform`, `set_material`, `set_hdri`, `set_camera`, `select`, `undo`, `redo`, `render_preview`, `export_glb` |
+| Physics (8) | `add_physics_body`, `fracture_node`, `add_cloth`, `add_soft_body`, `add_fluid_emitter`, `step_physics`, `play_physics`, `reset_physics` |
+| Sculpt (3) | `sculpt_convert`, `sculpt_stroke`, `sculpt_remesh` |
+| Hair (4) | `hair_generate`, `hair_style`, `hair_shading`, `hair_undo` |
+| Game Asset (4) | `decimate_mesh`, `unwrap_uv`, `bake_maps`, `export_game_asset` |
+| Smart PBR (4) | `apply_smart_material`, `set_material_layers`, `bake_smart_textures`, `export_textured_glb` |
+| Rig &amp; Anim (6) | `auto_rig`, `skin_mesh`, `create_anim_clip`, `set_keyframe`, `set_anim_time`, `export_animated_glb` |
+| Prefab &amp; IK (6) | `solve_ik`, `add_socket`, `attach_to_socket`, `bake_anim_pack`, `generate_colliders`, `export_game_prefab` |
+| Morphs &amp; Retarget (5) | `generate_blendshapes`, `set_morph_weights`, `import_glb_animations`, `retarget_animation`, `export_character_glb` |
+| World &amp; Level (5) | `generate_terrain`, `erode_terrain`, `scatter_props`, `generate_level_blockout`, `export_world_glb` |
 
 </details>
 
@@ -194,15 +212,18 @@ Requests run on the UI thread through the same editor as the mouse: `get_scene` 
 - **Hardware coverage:** tested on Windows + GTX 1660 Ti (Vulkan). Linux and macOS release builds come from CI and are untested on real hardware.
 
 <details>
-<summary>Workspace architecture</summary>
+<summary>Workspace architecture (11 crates)</summary>
 
 - `solis_core`: scene model, glTF loader, SAH BVH, Sobol sampler, microfacet LUTs, HDRI CDF, hair BSDF reference, tonemapping, image metrics.
 - `solis_gpu`: wgpu context, buffer packing, WGSL kernels (traversal, BSDFs, NEE + MIS, denoiser, display).
 - `solis_model`: SDF / CSG modeller, surface-nets mesher, glTF writer.
 - `solis_sculpt`: sparse brick SDF sculpting.
 - `solis_hair`: grooms, children, styling, tube tessellation.
-- `solis_phys`, `solis_fluid`: rigid bodies and fracture; XPBD cloth; GPU MLS-MPM.
-- `solis_app`: the `solis` executable: Studio, headless renderer, Cycles diff, MCP server and live bridge.
+- `solis_phys`, `solis_fluid`: rigid bodies, fracture and `-colonly` hull decomposition; XPBD cloth; GPU MLS-MPM.
+- `solis_rig`: auto-rigging, bone-heat skinning, LBS/DQS, 2-Bone &amp; FABRIK IK, Foot-Locking, sockets, morph targets, `.glb` clip import &amp; retargeting.
+- `solis_gamedev`: QEM decimation, LSCM auto-UV, MikkTSpace tangents, GPU Normal/AO/Curvature &amp; Smart PBR baking, `.glb` export (game/animated/prefab/world).
+- `solis_world`: FBM/ridged terrain, hydraulic &amp; thermal erosion, 4-channel biome splatmaps, procedural terrain PBR, Poisson-disk scatter, modular blockouts.
+- `solis_app`: the `solis` executable: Studio, headless renderer, Cycles diff, CLI asset pipelines, MCP server and live bridge.
 
 Workspace lints deny `unwrap` and `expect` outside tests.
 

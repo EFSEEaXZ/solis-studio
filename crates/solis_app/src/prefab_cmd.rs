@@ -11,7 +11,8 @@ use solis_core::graph::{Node, Transform};
 use solis_core::scene::{Camera, Material, Mesh, Scene};
 use solis_core::tonemap::resolve_rgba8;
 use solis_gamedev::{
-    bake_maps, bake_smart_textures, unwrap_uv, BakeConfig, SmartPreset, SmartTexConfig, UvConfig,
+    bake_maps, bake_smart_textures, export_scene_glb, unwrap_uv, BakeConfig, SmartPreset,
+    SmartTexConfig, UvConfig,
 };
 use solis_gpu::{GpuContext, PathTracer};
 use solis_model::{mesh_csg, Blend, Csg, Primitive, Xform};
@@ -37,6 +38,7 @@ pub struct PrefabAssetOpts {
     pub output: PathBuf,
     pub contact_sheet: Option<PathBuf>,
     pub collider_preview: Option<PathBuf>,
+    pub posed_glb: Option<PathBuf>,
 }
 
 fn pick_mesh(scene: &Scene, name: Option<&str>) -> Result<usize> {
@@ -463,6 +465,17 @@ pub fn run(opts: &RenderOpts, p: &PrefabAssetOpts) -> Result<()> {
     }
     if let Some(sheet_png) = &p.contact_sheet {
         render_phases_sheet(&ctx, &mut ed, mesh_idx, opts, p.samples, sheet_png)?;
+    }
+    if let Some(posed_path) = &p.posed_glb {
+        if let Some(ci) = asset_ref.clips.iter().position(|c| c.name == "AttackSlash") {
+            let t = asset_ref.clips[ci].duration * 0.45;
+            let _ = ed.set_rig_time(mesh_idx, Some(ci), t, Some(SkinMode::DualQuaternion), None);
+        }
+        if let Some(parent) = posed_path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        let scene_bytes = export_scene_glb(&ed.graph, aspect).map_err(|e| anyhow!(e))?;
+        std::fs::write(posed_path, &scene_bytes)?;
     }
 
     let report = serde_json::json!({

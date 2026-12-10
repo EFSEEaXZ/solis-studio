@@ -167,6 +167,7 @@ pub enum Command {
     Diff(DiffOpts),
     /// `Some(port)`: also forward the live Studio tools to the window on that port.
     Mcp(Option<u16>),
+    Version,
     Help,
 }
 
@@ -235,12 +236,15 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
     let mut preview: Option<PathBuf> = None;
     let mut head_sheet: Option<PathBuf> = None;
     let mut retarget_sheet: Option<PathBuf> = None;
+    let mut posed_glb: Option<PathBuf> = None;
+    let mut gpu_instancing = true;
     let mut positional: Vec<String> = Vec::new();
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().with_context(|| format!("{name} expects a value"));
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
+            "-V" | "--version" => return Ok(Command::Version),
             "--headless" => headless = true,
             "--scene" => opts.scene = value("--scene")?,
             "--width" | "-W" => opts.width = num("--width", &value("--width")?)?,
@@ -347,6 +351,8 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
             "--preview" => preview = Some(PathBuf::from(value("--preview")?)),
             "--head-sheet" => head_sheet = Some(PathBuf::from(value("--head-sheet")?)),
             "--retarget-sheet" => retarget_sheet = Some(PathBuf::from(value("--retarget-sheet")?)),
+            "--posed-glb" => posed_glb = Some(PathBuf::from(value("--posed-glb")?)),
+            "--no-instancing" => gpu_instancing = false,
             s if s.starts_with('-') => bail!("unknown option '{s}'\n\n{USAGE}"),
             s => positional.push(s.to_owned()),
         }
@@ -460,6 +466,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
                     output: out,
                     contact_sheet,
                     collider_preview,
+                    posed_glb,
                 },
             ))
         }
@@ -496,6 +503,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
                     preview,
                     maps_sheet,
                     maps_dir,
+                    gpu_instancing,
                 },
             ))
         }
@@ -508,6 +516,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
                     output: out,
                     head_sheet,
                     retarget_sheet,
+                    posed_glb,
                 },
             ))
         }

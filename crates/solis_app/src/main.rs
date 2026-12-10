@@ -67,6 +67,10 @@ use solis_core::export::{export_scene, to_json};
 
 fn run() -> Result<()> {
     match cli::parse(std::env::args().skip(1))? {
+        cli::Command::Version => {
+            println!("solis {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         cli::Command::Help => {
             print!("{}", cli::USAGE);
             Ok(())

@@ -1878,7 +1878,7 @@ dependencies = [
 
 [[package]]
 name = "solis_app"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "egui",
@@ -1904,7 +1904,7 @@ dependencies = [
 
 [[package]]
 name = "solis_core"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -1916,7 +1916,7 @@ dependencies = [
 
 [[package]]
 name = "solis_fluid"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1927,7 +1927,7 @@ dependencies = [
 
 [[package]]
 name = "solis_gamedev"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1950,7 +1950,7 @@ dependencies = [
 
 [[package]]
 name = "solis_gpu"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1963,7 +1963,7 @@ dependencies = [
 
 [[package]]
 name = "solis_hair"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "glam",
  "solis_core",
@@ -1971,7 +1971,7 @@ dependencies = [
 
 [[package]]
 name = "solis_model"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "glam",
  "serde",
@@ -1981,14 +1981,14 @@ dependencies = [
 
 [[package]]
 name = "solis_phys"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "glam",
 ]
 
 [[package]]
 name = "solis_rig"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "glam",
  "gltf",
@@ -1999,7 +1999,7 @@ dependencies = [
 
 [[package]]
 name = "solis_sculpt"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "glam",
  "solis_core",
@@ -2008,7 +2008,7 @@ dependencies = [
 
 [[package]]
 name = "solis_world"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "glam",

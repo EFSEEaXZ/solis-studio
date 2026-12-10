@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/solis_core", "crates/solis_gpu", "crates/solis_model", "crates/solis_phys", "crates/solis_fluid", "crates/solis_sculpt", "crates/solis_hair", "crates/solis_rig", "crates/solis_gamedev", "crates/solis_world", "crates/solis_app"]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.2.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 

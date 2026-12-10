@@ -6,12 +6,13 @@ use std::path::PathBuf;
 
 use anyhow::{anyhow, Result};
 use solis_core::glam::{Quat, Vec3};
-use solis_core::graph::Transform;
+use solis_core::graph::{SceneGraph, Transform};
 use solis_core::primitives::quad;
 use solis_core::scene::{Camera, Material, Mesh, Scene};
 use solis_core::tonemap::resolve_rgba8;
 use solis_gamedev::{
-    export_animated_glb, export_game_prefab_glb, unwrap_uv, GamePrefabInput, UvConfig,
+    export_animated_glb, export_game_prefab_glb, export_scene_glb, unwrap_uv, GamePrefabInput,
+    UvConfig,
 };
 use solis_gpu::{GpuContext, PathTracer};
 use solis_phys::{generate_collision_proxies, ColliderKind, DecomposeConfig, TriMesh};
@@ -32,6 +33,7 @@ pub struct MorphRetargetOpts {
     pub output: PathBuf,
     pub head_sheet: Option<PathBuf>,
     pub retarget_sheet: Option<PathBuf>,
+    pub posed_glb: Option<PathBuf>,
 }
 
 fn studio_lights(materials: &mut Vec<Material>, meshes: &mut Vec<Mesh>) {
@@ -455,6 +457,49 @@ pub fn run(opts: &RenderOpts, mr: &MorphRetargetOpts) -> Result<()> {
         };
         let rgba = render_frame(&ctx, &scene, opts, mr.samples)?;
         save_rgba(rt_png, &rgba, opts.width, opts.height)?;
+    }
+
+    if let Some(posed_path) = &mr.posed_glb {
+        let mut w_vec = vec![0.0f32; tall_morphs.targets.len()];
+        for (nm, val) in EmotionPreset::Smile.weights() {
+            if let Some(ti) = tall_morphs.find_target(nm) {
+                w_vec[ti] = val;
+            }
+        }
+        let pose = tall_skel.rest_pose();
+        let morphed = skin_mesh_with_morphs(
+            &tall_uv,
+            Some(&tall_morphs),
+            Some(&w_vec),
+            &tall_skel,
+            &tall_w,
+            &pose,
+            SkinMode::DualQuaternion,
+        )
+        .map_err(|e| anyhow!(e))?;
+        let mut materials = vec![Material::principled(
+            "FaceClay",
+            Vec3::new(0.76, 0.64, 0.56),
+            0.05,
+            0.42,
+        )];
+        let mut meshes = vec![morphed];
+        studio_lights(&mut materials, &mut meshes);
+        let mut g = SceneGraph::from_scene(Scene {
+            meshes,
+            materials,
+            camera: cam_out,
+            environment: Vec3::splat(0.10),
+            textures: Vec::new(),
+        });
+        for n in &mut g.nodes {
+            n.visible = true;
+        }
+        if let Some(parent) = posed_path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        let scene_bytes = export_scene_glb(&g, aspect).map_err(|e| anyhow!(e))?;
+        std::fs::write(posed_path, &scene_bytes)?;
     }
 
     let report = serde_json::json!({

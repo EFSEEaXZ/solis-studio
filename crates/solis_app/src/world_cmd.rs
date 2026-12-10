@@ -35,6 +35,7 @@ pub struct WorldAssetOpts {
     pub preview: Option<PathBuf>,
     pub maps_sheet: Option<PathBuf>,
     pub maps_dir: Option<PathBuf>,
+    pub gpu_instancing: bool,
 }
 
 fn add_sun_disk(scene: &mut Scene, pos: Vec3, radius: f32, radiance: Vec3) {
@@ -218,7 +219,13 @@ pub fn run(opts: &RenderOpts, wopts: &WorldAssetOpts) -> Result<()> {
 
     let aspect = opts.width as f32 / opts.height.max(1) as f32;
     let (glb_bytes, n_inst, n_col) = ed
-        .export_world_glb_file(&wopts.output, true, true, wopts.maps_dir.as_deref(), aspect)
+        .export_world_glb_file(
+            &wopts.output,
+            wopts.gpu_instancing,
+            wopts.gpu_instancing,
+            wopts.maps_dir.as_deref(),
+            aspect,
+        )
         .map_err(|e| anyhow!(e))?;
 
     if let Some(sheet_path) = &wopts.maps_sheet {
