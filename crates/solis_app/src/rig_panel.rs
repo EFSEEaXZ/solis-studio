@@ -194,19 +194,152 @@ pub fn rig_section(ui: &mut egui::Ui, ed: &mut Editor, aspect: f32) {
     }
 
     ui.checkbox(&mut ed.rig.show_skeleton, "Show skeleton");
+    ui.checkbox(&mut ed.rig.show_sockets, "Show sockets");
 
-    // 5. Export Animated .glb
-    ui.add(egui::TextEdit::singleline(&mut ed.rig.export_path).desired_width(f32::INFINITY));
+    // 5. Game Pack & Foot-Lock
+    ui.horizontal(|ui| {
+        if ui
+            .checkbox(&mut ed.rig.foot_lock, "Foot-Lock")
+            .on_hover_text("Clamp feet >= ground_y and lock stance")
+            .changed()
+            && has_weights
+        {
+            let _ = ed.rig_scrub_live(sel, Some(active_clip), time, None);
+        }
+        ui.label(RichText::new("Y").small());
+        if ui
+            .add(
+                DragValue::new(&mut ed.rig.ground_y)
+                    .speed(0.01)
+                    .max_decimals(3),
+            )
+            .changed()
+            && has_weights
+        {
+            let _ = ed.rig_scrub_live(sel, Some(active_clip), time, None);
+        }
+    });
     if ui
-        .add_enabled(has_weights, egui::Button::new("Export Animated .glb"))
+        .button("Bake Game Pack")
+        .on_hover_text("Bake Run, Jump, AttackSlash, HitReact, Death via IK + Foot-Lock")
         .clicked()
     {
-        let p = PathBuf::from(&ed.rig.export_path);
-        ed.rig.status = Some(match ed.export_animated_node_glb(sel, &p, aspect) {
-            Ok(bytes) => format!("wrote {} ({:.1} KB)", p.display(), bytes as f64 / 1024.0),
+        let fl = ed.rig.foot_lock;
+        let gy = ed.rig.ground_y;
+        ed.rig.status = Some(match ed.bake_rig_game_pack(sel, &[], fl, gy) {
+            Ok(names) => format!("baked {} clips", names.len()),
             Err(e) => format!("error: {e}"),
         });
     }
+
+    // 6. Attachment Sockets
+    let sock_info = ed.rig_asset(sel).map(|a| {
+        let names: Vec<String> = a.sockets.iter().map(|s| s.name.clone()).collect();
+        let atts: Vec<(String, usize)> = a
+            .attachments
+            .iter()
+            .map(|at| (at.socket_name.clone(), at.child_node))
+            .collect();
+        (names, atts)
+    });
+    if let Some((sock_names, atts)) = sock_info {
+        if !sock_names.is_empty() {
+            ed.rig.selected_socket = ed.rig.selected_socket.min(sock_names.len() - 1);
+            let s_name = sock_names[ed.rig.selected_socket].clone();
+            let other_nodes: Vec<(usize, String)> = ed
+                .graph
+                .nodes
+                .iter()
+                .enumerate()
+                .filter(|(idx, n)| *idx != sel && n.visible)
+                .map(|(idx, n)| (idx, n.name.clone()))
+                .collect();
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_id_salt("rig_socket")
+                    .selected_text(&s_name)
+                    .width(96.0)
+                    .show_ui(ui, |ui| {
+                        for (idx, nm) in sock_names.iter().enumerate() {
+                            ui.selectable_value(&mut ed.rig.selected_socket, idx, nm);
+                        }
+                    });
+                if !other_nodes.is_empty() {
+                    if !other_nodes
+                        .iter()
+                        .any(|(idx, _)| *idx == ed.rig.attach_target)
+                    {
+                        ed.rig.attach_target = other_nodes[0].0;
+                    }
+                    let tgt_label = other_nodes
+                        .iter()
+                        .find(|(idx, _)| *idx == ed.rig.attach_target)
+                        .map_or("", |(_, nm)| nm.as_str())
+                        .to_owned();
+                    egui::ComboBox::from_id_salt("rig_attach_node")
+                        .selected_text(tgt_label)
+                        .width(68.0)
+                        .show_ui(ui, |ui| {
+                            for (idx, nm) in &other_nodes {
+                                ui.selectable_value(&mut ed.rig.attach_target, *idx, nm);
+                            }
+                        });
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!other_nodes.is_empty(), egui::Button::new("Attach"))
+                    .clicked()
+                {
+                    let tgt = ed.rig.attach_target;
+                    ed.rig.status = Some(match ed.attach_to_rig_socket(sel, &s_name, tgt, None) {
+                        Ok(()) => format!("attached to {s_name}"),
+                        Err(e) => format!("error: {e}"),
+                    });
+                }
+                let is_attached = atts.iter().any(|(sn, _)| sn == &s_name);
+                if ui
+                    .add_enabled(is_attached, egui::Button::new("Detach"))
+                    .clicked()
+                {
+                    ed.rig.status = Some(match ed.detach_rig_socket(sel, &s_name) {
+                        Ok(true) => format!("detached {s_name}"),
+                        Ok(false) => "none".to_owned(),
+                        Err(e) => format!("error: {e}"),
+                    });
+                }
+            });
+        }
+    }
+
+    // 7. Export Animated / Prefab .glb
+    ui.add(egui::TextEdit::singleline(&mut ed.rig.export_path).desired_width(f32::INFINITY));
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(has_weights, egui::Button::new("Export Anim .glb"))
+            .clicked()
+        {
+            let p = PathBuf::from(&ed.rig.export_path);
+            ed.rig.status = Some(match ed.export_animated_node_glb(sel, &p, aspect) {
+                Ok(bytes) => format!("wrote {} ({:.1} KB)", p.display(), bytes as f64 / 1024.0),
+                Err(e) => format!("error: {e}"),
+            });
+        }
+        if ui
+            .add_enabled(has_weights, egui::Button::new("Prefab .glb"))
+            .on_hover_text("Export skinned mesh + multi-clips + sockets + attachments + -colonly")
+            .clicked()
+        {
+            let p = PathBuf::from(&ed.rig.export_path);
+            ed.rig.status = Some(
+                match ed.export_game_prefab(sel, &p, true, true, true, aspect) {
+                    Ok(bytes) => {
+                        format!("prefab {} ({:.1} KB)", p.display(), bytes as f64 / 1024.0)
+                    }
+                    Err(e) => format!("error: {e}"),
+                },
+            );
+        }
+    });
 
     if let Some(s) = &ed.rig.status {
         ui.label(RichText::new(s).small().color(Color32::from_gray(150)));

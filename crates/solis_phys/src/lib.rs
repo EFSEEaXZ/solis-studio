@@ -8,6 +8,8 @@
 mod body;
 mod broadphase;
 mod contact;
+pub mod decompose;
+mod decompose_fit;
 pub mod fracture;
 mod hull;
 pub mod mass;
@@ -23,6 +25,10 @@ pub mod xpbd;
 
 pub use body::{Body, BodyDesc, BodyHandle};
 pub use contact::{ContactPoint, Manifold};
+pub use decompose::{
+    bounded_hull, generate_collision_proxies, is_valid_convex_hull, ColliderKind, CollisionProxy,
+    DecomposeConfig, DecomposeStats, ProxyShape,
+};
 pub use fracture::{fracture, fracture_random, random_seeds, Pcg32, Shard};
 pub use hull::{ConvexHull, HullEdge, HullFace};
 pub use mass::MassProps;

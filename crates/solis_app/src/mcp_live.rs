@@ -33,6 +33,7 @@ pub fn is_live_tool(name: &str) -> bool {
         || crate::live_gamedev::GAMEDEV_TOOLS.contains(&name)
         || crate::live_smart_tex::SMART_TEX_TOOLS.contains(&name)
         || crate::live_rig::RIG_TOOLS.contains(&name)
+        || crate::live_prefab::PREFAB_TOOLS.contains(&name)
 }
 
 pub struct LiveClient {
@@ -153,5 +154,6 @@ pub fn live_tools() -> Vec<Value> {
     out.extend(crate::live_gamedev::gamedev_schemas(&node));
     out.extend(crate::live_smart_tex::smart_tex_schemas(&node));
     out.extend(crate::live_rig::rig_schemas(&node));
+    out.extend(crate::live_prefab::prefab_schemas(&node));
     out
 }

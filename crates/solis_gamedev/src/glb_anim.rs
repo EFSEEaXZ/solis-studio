@@ -17,7 +17,7 @@ fn unit_quat(q: Quat) -> Quat {
     }
 }
 
-fn push_skin(
+pub(crate) fn push_skin(
     b: &mut GlbBuilder,
     skeleton: &Skeleton,
     nodes: &mut Vec<Value>,
@@ -71,7 +71,7 @@ fn push_skin(
     Ok((b.skins.len() - 1, root_nodes))
 }
 
-fn push_animations(
+pub(crate) fn push_animations(
     b: &mut GlbBuilder,
     skeleton: &Skeleton,
     joint_base: usize,

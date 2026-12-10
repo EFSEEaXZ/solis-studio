@@ -45,7 +45,7 @@ fn newell(pts: &[Vec3]) -> Vec3 {
 
 /// Orders coplanar vertex ids CCW around `n` (2D monotone chain, drops
 /// collinear and duplicate points).
-fn order_polygon(points: &[Vec3], ids: &[u32], n: Vec3) -> Vec<u32> {
+fn order_polygon(points: &[Vec3], ids: &[u32], n: Vec3, eps: f32) -> Vec<u32> {
     let t1 = n.any_orthonormal_vector();
     let t2 = n.cross(t1);
     let mut pts: Vec<(f32, f32, u32)> = ids
@@ -57,7 +57,8 @@ fn order_polygon(points: &[Vec3], ids: &[u32], n: Vec3) -> Vec<u32> {
             .then(a.1.total_cmp(&b.1))
             .then(a.2.cmp(&b.2))
     });
-    pts.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+    let eps_sq = (eps * 0.1).max(1e-7).powi(2);
+    pts.dedup_by(|a, b| (a.0 - b.0).powi(2) + (a.1 - b.1).powi(2) <= eps_sq);
     if pts.len() < 3 {
         return pts.iter().map(|p| p.2).collect();
     }
@@ -112,6 +113,9 @@ impl ConvexHull {
                 continue;
             }
             let (n, d) = plane(ti);
+            if n.length_squared() < 0.5 {
+                continue;
+            }
             let mut ids: Vec<u32> = ti.to_vec();
             for (j, tj) in tris.iter().enumerate().skip(i + 1) {
                 if assigned.get(j).copied().unwrap_or(true) {
@@ -127,7 +131,10 @@ impl ConvexHull {
             }
             ids.sort_unstable();
             ids.dedup();
-            faces.push(order_polygon(points, &ids, n));
+            let poly = order_polygon(points, &ids, n, eps);
+            if poly.len() >= 3 {
+                faces.push(poly);
+            }
         }
         Self::from_polygons(points.to_vec(), faces)
     }

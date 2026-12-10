@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use egui::{Color32, DragValue, RichText};
 use solis_gamedev::{DecimateConfig, UvConfig};
+use solis_phys::{ColliderKind, DecomposeConfig};
 
 use crate::editor::Editor;
 use crate::outliner::header;
@@ -131,7 +132,43 @@ pub fn gamedev_section(ui: &mut egui::Ui, ed: &mut Editor, aspect: f32) {
         }
     });
 
-    // 4. Export Game .glb
+    // 4. Game Colliders (-colonly)
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt("gamedev_col_kind")
+            .selected_text(ed.gamedev.collider_kind.label())
+            .width(78.0)
+            .show_ui(ui, |ui| {
+                for k in ColliderKind::ALL {
+                    ui.selectable_value(&mut ed.gamedev.collider_kind, k, k.label());
+                }
+            });
+        if ed.gamedev.collider_kind == ColliderKind::MultiHull {
+            ui.label(RichText::new("H").small());
+            ui.add(DragValue::new(&mut ed.gamedev.collider_hulls).range(2..=16));
+        }
+        ui.label(RichText::new("V").small());
+        ui.add(DragValue::new(&mut ed.gamedev.collider_max_verts).range(8..=64));
+    });
+    ui.horizontal(|ui| {
+        if ui.button("Gen Colliders").clicked() {
+            let cfg = DecomposeConfig {
+                kind: ed.gamedev.collider_kind,
+                max_hulls: ed.gamedev.collider_hulls.clamp(2, 16) as usize,
+                max_verts_per_hull: ed.gamedev.collider_max_verts.clamp(8, 128) as usize,
+                ..Default::default()
+            };
+            ed.gamedev.status = Some(match ed.generate_node_colliders(sel, &cfg) {
+                Ok(st) => format!(
+                    "{} hulls (max {} verts, {:.0} ms)",
+                    st.hull_count, st.max_verts, st.elapsed_ms
+                ),
+                Err(e) => format!("error: {e}"),
+            });
+        }
+        ui.checkbox(&mut ed.gamedev.show_colliders, "Preview");
+    });
+
+    // 5. Export Game .glb
     ui.add(egui::TextEdit::singleline(&mut ed.gamedev.export_path).desired_width(f32::INFINITY));
     if ui.button("Export Game .glb").clicked() {
         let p = PathBuf::from(&ed.gamedev.export_path);

@@ -18,6 +18,7 @@ USAGE:
   solis game-asset [--scene sculpt] -o asset.glb   decimate + UV + GPU bake + game-ready .glb
   solis texture-asset [--scene sculpt] -o out.glb  decimate + UV + GPU bake + Smart PBR + .glb
   solis rig-asset [--scene rig] -o anim.glb        auto-rig + bone-heat skin + starter clips + animated .glb
+  solis prefab-asset [--scene rig] -o prefab.glb   full game prefab (Smart PBR + IK pack + sockets + -colonly)
   solis sequence shot.json -o DIR              animated shot (camera path, physics, slow motion) to PNG frames
   solis diff ours.png reference.png -o diff.png [--compare side.png] [--stats diff.json] [--gain 4]
   solis mcp [--live]                           MCP server on stdio (render, scene_info, diff;
@@ -156,6 +157,7 @@ pub enum Command {
     GameAsset(RenderOpts, crate::gamedev_cmd::GameAssetOpts),
     TextureAsset(RenderOpts, crate::texture_cmd::TextureAssetOpts),
     RigAsset(RenderOpts, crate::rig_cmd::RigAssetOpts),
+    PrefabAsset(RenderOpts, crate::prefab_cmd::PrefabAssetOpts),
     /// Shot file and output directory of `solis sequence`.
     Sequence(PathBuf, PathBuf),
     Diff(DiffOpts),
@@ -213,6 +215,12 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
     let mut skin_mode = solis_rig::SkinMode::DualQuaternion;
     let mut contact_sheet: Option<PathBuf> = None;
     let mut weights_preview: Option<PathBuf> = None;
+    let mut collider_preview: Option<PathBuf> = None;
+    let mut collider_kind = solis_phys::ColliderKind::MultiHull;
+    let mut max_hulls = 8usize;
+    let mut max_verts = 32usize;
+    let mut foot_lock = true;
+    let mut ground_y = 0.0f32;
     let mut positional: Vec<String> = Vec::new();
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
@@ -302,6 +310,19 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
             "--weights-preview" => {
                 weights_preview = Some(PathBuf::from(value("--weights-preview")?))
             }
+            "--collider-preview" => {
+                collider_preview = Some(PathBuf::from(value("--collider-preview")?))
+            }
+            "--collider-mode" => {
+                let v = value("--collider-mode")?;
+                collider_kind = solis_phys::ColliderKind::parse(&v)
+                    .with_context(|| format!("unknown collider mode '{v}'"))?;
+            }
+            "--hulls" => max_hulls = num("--hulls", &value("--hulls")?)?,
+            "--max-verts" => max_verts = num("--max-verts", &value("--max-verts")?)?,
+            "--foot-lock" => foot_lock = true,
+            "--no-foot-lock" => foot_lock = false,
+            "--ground-y" => ground_y = num("--ground-y", &value("--ground-y")?)?,
             s if s.starts_with('-') => bail!("unknown option '{s}'\n\n{USAGE}"),
             s => positional.push(s.to_owned()),
         }
@@ -390,6 +411,31 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
                     output: out,
                     contact_sheet,
                     weights_preview,
+                },
+            ))
+        }
+        Some("prefab-asset") => {
+            let out = output.context("prefab-asset needs -o prefab.glb")?;
+            let smart_preset = match preset_raw.as_deref() {
+                Some(v) => solis_gamedev::SmartPreset::parse(v)
+                    .with_context(|| format!("unknown smart preset '{v}'"))?,
+                None => solis_gamedev::SmartPreset::WornSteel,
+            };
+            Ok(Command::PrefabAsset(
+                opts,
+                crate::prefab_cmd::PrefabAssetOpts {
+                    node: node_name,
+                    smart_preset,
+                    collider_kind,
+                    max_hulls: max_hulls.clamp(2, 16),
+                    max_verts: max_verts.clamp(8, 128),
+                    foot_lock,
+                    ground_y,
+                    resolution,
+                    samples: samples.max(1),
+                    output: out,
+                    contact_sheet,
+                    collider_preview,
                 },
             ))
         }

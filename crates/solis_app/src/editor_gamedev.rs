@@ -2,7 +2,7 @@
 //! generation, Auto-UV unwrapping, GPU map baking (Normal / AO / Curvature) and `.glb`
 //! export. Every graph mutation uses `commit_step` so `Ctrl+Z` / `Ctrl+Y` stays unified.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use solis_core::graph::{transform_mesh, Node, Transform};
@@ -12,6 +12,7 @@ use solis_gamedev::{
     BakedMaps, DecimateConfig, DecimateStats, UvConfig, UvStats,
 };
 use solis_gpu::GpuContext;
+use solis_phys::{ColliderKind, CollisionProxy, DecomposeStats};
 
 use super::Editor;
 
@@ -41,6 +42,13 @@ pub struct GameDevState {
     pub last_decimate: Option<DecimateStats>,
     pub last_uv: Option<UvStats>,
     pub last_bake: Option<BakeStats>,
+    /// Game collision proxies keyed by append-only mesh slot (so Ctrl+Z reverts cleanly).
+    pub colliders: BTreeMap<usize, Vec<CollisionProxy>>,
+    pub collider_kind: ColliderKind,
+    pub collider_hulls: u32,
+    pub collider_max_verts: u32,
+    pub show_colliders: bool,
+    pub last_colliders: Option<DecomposeStats>,
 }
 
 impl Default for GameDevState {
@@ -63,6 +71,12 @@ impl Default for GameDevState {
             last_decimate: None,
             last_uv: None,
             last_bake: None,
+            colliders: BTreeMap::new(),
+            collider_kind: ColliderKind::MultiHull,
+            collider_hulls: 8,
+            collider_max_verts: 32,
+            show_colliders: false,
+            last_colliders: None,
         }
     }
 }

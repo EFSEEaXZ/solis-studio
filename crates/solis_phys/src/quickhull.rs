@@ -39,12 +39,21 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
-    fn add(&mut self, v: [u32; 3]) {
+    fn add(&mut self, v: [u32; 3]) -> bool {
+        let (a, b, c) = (
+            pt(self.points, v[0]),
+            pt(self.points, v[1]),
+            pt(self.points, v[2]),
+        );
+        if (b - a).cross(c - a).length_squared() <= 1e-20 {
+            return false;
+        }
         let fi = self.tris.len();
         self.tris.push(make_tri(self.points, v));
         for e in tri_edges(v) {
             self.edges.insert(e, fi);
         }
+        true
     }
 
     fn dist(&self, f: usize, p: Vec3) -> f32 {
@@ -93,6 +102,16 @@ impl Builder<'_> {
                     Some(g) if mark.contains(g) => {}
                     _ => horizon.push((a, b)),
                 }
+            }
+        }
+        if horizon.is_empty() {
+            return;
+        }
+        let min_area_sq = (eps * eps * 1e-3).max(1e-20);
+        for &(a, b) in &horizon {
+            let (pa, pb) = (pt(self.points, a), pt(self.points, b));
+            if (pb - pa).cross(p - pa).length_squared() <= min_area_sq {
+                return;
             }
         }
         for &f in &visible {
@@ -169,5 +188,11 @@ pub(crate) fn hull_triangles(points: &[Vec3]) -> Option<Vec<[u32; 3]>> {
             b.add_point(pi, eps);
         }
     }
-    Some(b.tris.iter().filter(|t| t.alive).map(|t| t.v).collect())
+    let mut out = Vec::new();
+    for t in &b.tris {
+        if t.alive && t.n.length_squared() > 0.5 {
+            out.push(t.v);
+        }
+    }
+    (out.len() >= 4).then_some(out)
 }

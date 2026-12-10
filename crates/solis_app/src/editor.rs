@@ -26,6 +26,8 @@ pub mod lights;
 pub mod model;
 #[path = "editor_physics.rs"]
 mod physics;
+#[path = "editor_prefab.rs"]
+pub mod prefab;
 #[path = "editor_project.rs"]
 mod project;
 #[path = "editor_rig.rs"]
@@ -335,6 +337,12 @@ impl Editor {
     pub fn sync(&mut self, ctx: &GpuContext, tracer: &mut PathTracer) -> Result<()> {
         if self.sync_physics(ctx, tracer)? {
             return Ok(());
+        }
+        if self.geometry_dirty {
+            self.sync_all_socket_attachments();
+        }
+        if self.geometry_dirty {
+            self.sync_all_socket_attachments();
         }
         self.sculpt_flush();
         self.flush_pending_bake(ctx);

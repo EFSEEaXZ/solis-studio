@@ -78,6 +78,9 @@ impl Editor {
         self.mesh_csg.resize(self.graph.meshes.len(), None);
         let live_slot = self.graph.meshes.len() - 1;
         self.rig.assets.insert(live_slot, asset);
+        if let Some(cols) = self.gamedev.colliders.get(&cur_slot).cloned() {
+            self.gamedev.colliders.insert(live_slot, cols);
+        }
         self.graph.nodes[node].mesh = live_slot;
         self.commit_step(before);
         self.rig.play_node = Some(node);
@@ -100,7 +103,8 @@ impl Editor {
         Ok(true)
     }
 
-    /// Interactive UI scrubber / clip / mode switch: skins in place via GPU BVH refit.
+    /// Interactive UI scrubber / clip / mode switch: skins in place via GPU BVH refit
+    /// and keeps socket-attached child nodes synchronized.
     pub fn rig_scrub_live(
         &mut self,
         node: usize,
@@ -109,7 +113,7 @@ impl Editor {
         mode: Option<SkinMode>,
     ) -> Result<(), String> {
         let slot = self.ensure_live_play_slot(node)?;
-        if let Some(asset) = self.rig.assets.get_mut(&slot) {
+        let snapshot = if let Some(asset) = self.rig.assets.get_mut(&slot) {
             if let Some(ci) = clip_idx {
                 if ci < asset.clips.len() {
                     asset.active_clip = ci;
@@ -119,7 +123,19 @@ impl Editor {
                 asset.skin_mode = m;
                 self.rig.skin_mode = m;
             }
+            asset.custom_pose = None;
             asset.time = time.max(0.0);
+            Some(asset.clone())
+        } else {
+            None
+        };
+        if let Some(asset) = snapshot {
+            let local_gy = self.local_ground_y(node, self.rig.ground_y);
+            let pose = asset.effective_pose(self.rig.foot_lock, local_gy);
+            if self.apply_socket_transforms_for(node, &asset, &pose) {
+                self.geometry_dirty = true;
+                self.pick = None;
+            }
         }
         self.rig.deform_dirty = true;
         Ok(())
@@ -177,8 +193,10 @@ impl Editor {
             self.rig.stop();
             return Ok(false);
         };
-        let pose = asset.current_pose();
+        let local_gy = self.local_ground_y(node, self.rig.ground_y);
+        let pose = asset.effective_pose(self.rig.foot_lock, local_gy);
         let t0 = Instant::now();
+        let attachments_moved = self.apply_socket_transforms_for(node, &asset, &pose);
 
         if let Ok(deformed) =
             skin_mesh(&rest_mesh, &asset.skeleton, weights, &pose, asset.skin_mode)
@@ -191,7 +209,10 @@ impl Editor {
         }
 
         let world_xform = self.graph.nodes[node].transform.matrix();
-        let can_refit = !self.geometry_dirty && !self.materials_dirty && self.rig.gpu.is_some();
+        let can_refit = !attachments_moved
+            && !self.geometry_dirty
+            && !self.materials_dirty
+            && self.rig.gpu.is_some();
         if can_refit {
             if let Some(gpu) = self.rig.gpu.as_ref() {
                 if skin_to_deform_verts(
@@ -255,36 +276,89 @@ impl Editor {
         }
     }
 
-    /// Draws the posed skeleton bones and joint dots over the viewport when selected.
+    /// Draws posed skeleton bones, attachment socket axes and collider hull wireframes.
     pub(super) fn draw_rig_overlay(&self, painter: &egui::Painter, view: &View, ppp: f32) {
-        if !self.rig.show_skeleton {
-            return;
-        }
         let Some(sel) = self.selected else {
             return;
         };
-        let Some(asset) = self.rig_asset(sel) else {
+        let Some(node) = self.graph.nodes.get(sel) else {
             return;
         };
-        let world_xform = self.graph.nodes[sel].transform.matrix();
-        let pose = asset.current_pose();
-        let joint_pos = asset.skeleton.world_pose_positions(&pose);
+        let world_xform = node.transform.matrix();
         let proj = |local_p: Vec3| -> Option<egui::Pos2> {
             let wp = world_xform.transform_point3(local_p);
             let p = view.project(wp)?;
             Some(egui::pos2(p.x / ppp, p.y / ppp))
         };
-        let bone_stroke = egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(240, 195, 70));
-        for (i, j) in asset.skeleton.joints.iter().enumerate() {
-            if let Some(p_idx) = j.parent {
-                if let (Some(a), Some(b)) = (proj(joint_pos[p_idx]), proj(joint_pos[i])) {
-                    painter.line_segment([a, b], bone_stroke);
+
+        if self.gamedev.show_colliders {
+            if let Some(cols) = self.node_colliders(sel) {
+                let col_stroke = egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(75, 235, 145));
+                for proxy in cols {
+                    for edge in &proxy.hull.edges {
+                        if let (Some(va), Some(vb)) = (
+                            proxy.hull.vertices.get(edge.a as usize),
+                            proxy.hull.vertices.get(edge.b as usize),
+                        ) {
+                            if let (Some(a), Some(b)) = (proj(*va), proj(*vb)) {
+                                painter.line_segment([a, b], col_stroke);
+                            }
+                        }
+                    }
                 }
             }
         }
-        for &jp in &joint_pos {
-            if let Some(pt) = proj(jp) {
-                painter.circle_filled(pt, 3.5, egui::Color32::from_rgb(255, 110, 60));
+
+        let Some(asset) = self.rig_asset(sel) else {
+            return;
+        };
+        let pose = asset.effective_pose(
+            self.rig.foot_lock,
+            self.local_ground_y(sel, self.rig.ground_y),
+        );
+        if self.rig.show_skeleton {
+            let joint_pos = asset.skeleton.world_pose_positions(&pose);
+            let bone_stroke = egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(240, 195, 70));
+            for (i, j) in asset.skeleton.joints.iter().enumerate() {
+                if let Some(p_idx) = j.parent {
+                    if let (Some(a), Some(b)) = (proj(joint_pos[p_idx]), proj(joint_pos[i])) {
+                        painter.line_segment([a, b], bone_stroke);
+                    }
+                }
+            }
+            for &jp in &joint_pos {
+                if let Some(pt) = proj(jp) {
+                    painter.circle_filled(pt, 3.5, egui::Color32::from_rgb(255, 110, 60));
+                }
+            }
+        }
+
+        if self.rig.show_sockets && !asset.sockets.is_empty() {
+            let world_joints = asset.skeleton.world_pose_transforms(&pose);
+            let axis_len = 0.06f32;
+            for sock in &asset.sockets {
+                let Some(jm) = world_joints.get(sock.joint).copied() else {
+                    continue;
+                };
+                let sm = jm * sock.local_offset.matrix();
+                let o = sm.transform_point3(Vec3::ZERO);
+                if let Some(op) = proj(o) {
+                    painter.circle_stroke(
+                        op,
+                        4.5,
+                        egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(80, 210, 255)),
+                    );
+                    for (dir, color) in [
+                        (Vec3::X, egui::Color32::from_rgb(235, 80, 80)),
+                        (Vec3::Y, egui::Color32::from_rgb(90, 225, 110)),
+                        (Vec3::Z, egui::Color32::from_rgb(90, 160, 255)),
+                    ] {
+                        let tip = sm.transform_point3(dir * axis_len);
+                        if let Some(tp) = proj(tip) {
+                            painter.line_segment([op, tp], egui::Stroke::new(1.5_f32, color));
+                        }
+                    }
+                }
             }
         }
     }

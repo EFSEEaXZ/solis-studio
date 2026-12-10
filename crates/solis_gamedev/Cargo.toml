@@ -11,6 +11,7 @@ doctest = false
 [dependencies]
 solis_core.workspace = true
 solis_gpu.workspace = true
+solis_phys.workspace = true
 solis_rig.workspace = true
 glam.workspace = true
 bytemuck.workspace = true

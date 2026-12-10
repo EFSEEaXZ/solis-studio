@@ -15,9 +15,9 @@ use solis_core::graph::Transform;
 use solis_gamedev::export_animated_glb;
 use solis_gpu::{DeformRefit, DeformVertex};
 use solis_rig::{
-    auto_skin, generate_clip, generate_starter_clips, skin_mesh, AnimationClip, ChannelTarget,
-    Interpolation, Pose, RigPreset, Skeleton, SkinConfig, SkinMode, SkinStats, SkinWeights,
-    StarterClip,
+    auto_skin, clamp_pose_to_ground, default_sockets_for, generate_clip, generate_starter_clips,
+    skin_mesh, AnimationClip, AttachmentSocket, ChannelTarget, FootLockConfig, Interpolation, Pose,
+    RigPreset, Skeleton, SkinConfig, SkinMode, SkinStats, SkinWeights, StarterClip,
 };
 
 use super::Editor;
@@ -29,7 +29,14 @@ pub enum KeyValue {
     Quat(Quat),
 }
 
-/// Rig, skin weights and animation clips bound to a mesh slot in `SceneGraph::meshes`.
+/// Scene node bound to a named [`AttachmentSocket`] on a [`RigAsset`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SocketAttachment {
+    pub socket_name: String,
+    pub child_node: usize,
+}
+
+/// Rig, skin weights, sockets and animation clips bound to a mesh slot in `SceneGraph::meshes`.
 #[derive(Debug, Clone)]
 pub struct RigAsset {
     /// Append-only index of the undeformed rest-pose mesh in `SceneGraph::meshes`.
@@ -40,15 +47,41 @@ pub struct RigAsset {
     pub active_clip: usize,
     pub skin_mode: SkinMode,
     pub time: f32,
+    pub custom_pose: Option<Pose>,
+    pub sockets: Vec<AttachmentSocket>,
+    pub attachments: Vec<SocketAttachment>,
 }
 
 impl RigAsset {
-    /// Evaluates the active clip at `self.time` (or rest pose if no clip exists).
+    /// Evaluates the active pose (custom IK pose if set, else active clip at `self.time`).
     pub fn current_pose(&self) -> Pose {
+        if let Some(p) = &self.custom_pose {
+            return p.clone();
+        }
         self.clips.get(self.active_clip).map_or_else(
             || self.skeleton.rest_pose(),
             |c| c.sample(&self.skeleton, self.time),
         )
+    }
+
+    /// Evaluates `current_pose()` with optional live Foot-Lock ground clamping.
+    pub fn effective_pose(&self, foot_lock: bool, ground_y: f32) -> Pose {
+        let mut pose = self.current_pose();
+        let active_name = self
+            .clips
+            .get(self.active_clip)
+            .map_or("", |c| c.name.as_str());
+        if foot_lock && self.custom_pose.is_none() && active_name != "Death" {
+            let _ = clamp_pose_to_ground(
+                &self.skeleton,
+                &mut pose,
+                &FootLockConfig {
+                    ground_y,
+                    ..Default::default()
+                },
+            );
+        }
+        pose
     }
 
     pub fn active_duration(&self) -> f32 {
@@ -63,7 +96,12 @@ pub struct RigState {
     pub preset: RigPreset,
     pub skin_mode: SkinMode,
     pub selected_joint: usize,
+    pub selected_socket: usize,
+    pub attach_target: usize,
     pub show_skeleton: bool,
+    pub show_sockets: bool,
+    pub foot_lock: bool,
+    pub ground_y: f32,
     pub export_path: String,
     pub status: Option<String>,
     pub last_skin: Option<SkinStats>,
@@ -88,7 +126,12 @@ impl Default for RigState {
             preset: RigPreset::Humanoid,
             skin_mode: SkinMode::DualQuaternion,
             selected_joint: 0,
+            selected_socket: 0,
+            attach_target: 0,
             show_skeleton: true,
+            show_sockets: true,
+            foot_lock: true,
+            ground_y: 0.0,
             export_path: "animated_asset.glb".to_owned(),
             status: None,
             last_skin: None,
@@ -134,7 +177,7 @@ impl Editor {
         self.rig.assets.get(&slot)
     }
 
-    fn commit_rig_update(
+    pub(crate) fn commit_rig_update(
         &mut self,
         node: usize,
         mesh: solis_core::scene::Mesh,
@@ -142,17 +185,52 @@ impl Editor {
     ) -> usize {
         self.rig.stop();
         let before = self.graph.edit_state();
+        let old_slot = self.graph.nodes[node].mesh;
         self.graph.meshes.push(mesh);
         self.mesh_csg.resize(self.graph.meshes.len(), None);
         let new_slot = self.graph.meshes.len() - 1;
-        self.rig.assets.insert(new_slot, asset);
+        self.rig.assets.insert(new_slot, asset.clone());
+        if let Some(cols) = self.gamedev.colliders.get(&old_slot).cloned() {
+            self.gamedev.colliders.insert(new_slot, cols);
+        }
         self.graph.nodes[node].mesh = new_slot;
+        let pose = asset.effective_pose(
+            self.rig.foot_lock,
+            self.local_ground_y(node, self.rig.ground_y),
+        );
+        self.apply_socket_transforms_for(node, &asset, &pose);
+        self.commit_step(before);
+        new_slot
+    }
+
+    pub(crate) fn commit_rig_update_with_before(
+        &mut self,
+        node: usize,
+        before: solis_core::history::EditState,
+        mesh: solis_core::scene::Mesh,
+        asset: RigAsset,
+    ) -> usize {
+        self.rig.stop();
+        let old_slot = self.graph.nodes[node].mesh;
+        self.graph.meshes.push(mesh);
+        self.mesh_csg.resize(self.graph.meshes.len(), None);
+        let new_slot = self.graph.meshes.len() - 1;
+        self.rig.assets.insert(new_slot, asset.clone());
+        if let Some(cols) = self.gamedev.colliders.get(&old_slot).cloned() {
+            self.gamedev.colliders.insert(new_slot, cols);
+        }
+        self.graph.nodes[node].mesh = new_slot;
+        let pose = asset.effective_pose(
+            self.rig.foot_lock,
+            self.local_ground_y(node, self.rig.ground_y),
+        );
+        self.apply_socket_transforms_for(node, &asset, &pose);
         self.commit_step(before);
         new_slot
     }
 
     /// Fits a skeleton preset to `node`'s mesh and generates 3 starter clips (`Idle`, `Walk`,
-    /// `Wave`). One undo step.
+    /// `Wave`) plus default attachment sockets. One undo step.
     pub fn auto_rig_node(&mut self, node: usize, preset: RigPreset) -> Result<usize, String> {
         let cur_slot = self
             .graph
@@ -174,6 +252,7 @@ impl Editor {
         let skeleton = Skeleton::auto_fit(&rest_mesh, preset)?;
         let joint_count = skeleton.joints.len();
         let clips = generate_starter_clips(&skeleton);
+        let sockets = default_sockets_for(&skeleton);
         let active_clip = clips.iter().position(|c| c.name == "Walk").unwrap_or(0);
         let asset = RigAsset {
             rest_mesh: rest_idx,
@@ -183,6 +262,9 @@ impl Editor {
             active_clip,
             skin_mode: self.rig.skin_mode,
             time: 0.0,
+            custom_pose: None,
+            sockets,
+            attachments: Vec::new(),
         };
         self.commit_rig_update(node, rest_mesh, asset);
         Ok(joint_count)
@@ -228,7 +310,10 @@ impl Editor {
         asset.weights = Some(weights);
         self.rig.last_skin = Some(stats);
         let posed = if let Some(w) = &asset.weights {
-            let pose = asset.current_pose();
+            let pose = asset.effective_pose(
+                self.rig.foot_lock,
+                self.local_ground_y(node, self.rig.ground_y),
+            );
             skin_mesh(&rest, &asset.skeleton, w, &pose, asset.skin_mode)?
         } else {
             rest
@@ -314,6 +399,7 @@ impl Editor {
             }
             _ => return Err("keyframe value type does not match channel target".to_owned()),
         }
+        asset.custom_pose = None;
         let rest = self
             .graph
             .meshes
@@ -321,7 +407,10 @@ impl Editor {
             .ok_or_else(|| "rest mesh missing".to_owned())?
             .clone();
         let mesh = if let Some(w) = &asset.weights {
-            let pose = asset.current_pose();
+            let pose = asset.effective_pose(
+                self.rig.foot_lock,
+                self.local_ground_y(node, self.rig.ground_y),
+            );
             skin_mesh(&rest, &asset.skeleton, w, &pose, asset.skin_mode)?
         } else {
             rest
@@ -360,6 +449,7 @@ impl Editor {
         if playing == Some(true) && asset.weights.is_none() {
             return Err("run skin_mesh before starting playback".to_owned());
         }
+        asset.custom_pose = None;
         asset.time = time.max(0.0);
         let rest = self
             .graph
@@ -368,7 +458,10 @@ impl Editor {
             .ok_or_else(|| "rest mesh missing".to_owned())?
             .clone();
         let mesh = if let Some(w) = &asset.weights {
-            let pose = asset.current_pose();
+            let pose = asset.effective_pose(
+                self.rig.foot_lock,
+                self.local_ground_y(node, self.rig.ground_y),
+            );
             skin_mesh(&rest, &asset.skeleton, w, &pose, asset.skin_mode)?
         } else {
             rest

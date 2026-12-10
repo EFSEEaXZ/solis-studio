@@ -183,6 +183,7 @@ fn set_transform(ed: &mut Editor, args: &Value) -> Result<Value> {
     if let Some(v) = args.get("visible").and_then(Value::as_bool) {
         ed.graph.nodes[i].visible = v;
     }
+    ed.sync_all_socket_attachments();
     ed.commit_step(before);
     Ok(node_json(ed, i))
 }
@@ -310,6 +311,7 @@ pub fn editor_tool(ed: &mut Editor, tool: &str, args: &Value, at: Vec3) -> Optio
                 .or_else(|| crate::live_gamedev::gamedev_tool(ed, tool, args))
                 .or_else(|| crate::live_smart_tex::smart_tex_tool(ed, tool, args))
                 .or_else(|| crate::live_rig::rig_tool(ed, tool, args))
+                .or_else(|| crate::live_prefab::prefab_tool(ed, tool, args))
         }
     })
 }

@@ -13,6 +13,7 @@ pub mod bake_raster;
 pub mod decimate;
 pub mod glb;
 mod glb_anim;
+pub mod glb_prefab;
 mod quadric;
 pub mod smart_mat;
 mod smart_presets;
@@ -27,6 +28,7 @@ pub use decimate::{
     compute_smooth_normals, decimate, generate_lods, DecimateConfig, DecimateStats, LodLevel,
 };
 pub use glb::{export_animated_glb, export_game_glb, export_scene_glb};
+pub use glb_prefab::{export_game_prefab_glb, GamePrefabInput, PrefabAttachment};
 pub use smart_mat::{
     BlendMode, MaskGenerator, MaskKind, MaterialLayer, MaterialStack, NoiseKind, SmartPreset,
 };

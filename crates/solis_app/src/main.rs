@@ -25,6 +25,7 @@ mod live_fluid;
 mod live_gamedev;
 mod live_hair;
 mod live_physics;
+mod live_prefab;
 mod live_rig;
 mod live_sculpt;
 mod live_smart_tex;
@@ -39,6 +40,7 @@ mod physics_panel;
 mod physics_panel_deform;
 mod physics_panel_fluid;
 mod physics_sim;
+mod prefab_cmd;
 mod presets;
 mod project;
 mod rig_cmd;
@@ -88,6 +90,7 @@ fn run() -> Result<()> {
         cli::Command::GameAsset(opts, g) => gamedev_cmd::run(&opts, &g),
         cli::Command::TextureAsset(opts, t) => texture_cmd::run(&opts, &t),
         cli::Command::RigAsset(opts, r) => rig_cmd::run(&opts, &r),
+        cli::Command::PrefabAsset(opts, p) => prefab_cmd::run(&opts, &p),
     }
 }
 
