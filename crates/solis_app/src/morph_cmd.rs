@@ -14,7 +14,7 @@ use solis_gamedev::{
     export_animated_glb, export_game_prefab_glb, export_scene_glb, unwrap_uv, GamePrefabInput,
     UvConfig,
 };
-use solis_gpu::{GpuContext, PathTracer};
+use solis_gpu::{read_vec4, Denoiser, GpuContext, PathTracer};
 use solis_phys::{generate_collision_proxies, ColliderKind, DecomposeConfig, TriMesh};
 use solis_rig::{
     auto_skin, default_sockets_for, generate_facial_blendshapes, import_glb_animations_slice,
@@ -34,6 +34,7 @@ pub struct MorphRetargetOpts {
     pub head_sheet: Option<PathBuf>,
     pub retarget_sheet: Option<PathBuf>,
     pub posed_glb: Option<PathBuf>,
+    pub anim_dir: Option<PathBuf>,
 }
 
 fn studio_lights(materials: &mut Vec<Material>, meshes: &mut Vec<Mesh>) {
@@ -98,7 +99,15 @@ fn render_frame(
         tracer.render_samples(ctx, step)?;
         done += step;
     }
-    let accum = tracer.read_accum(ctx)?;
+    let accum = if opts.denoise {
+        let dn = Denoiser::new(ctx, &tracer, 5)?;
+        let mut enc = ctx.device.create_command_encoder(&Default::default());
+        dn.encode(&mut enc);
+        ctx.queue.submit([enc.finish()]);
+        read_vec4(ctx, dn.output())?
+    } else {
+        tracer.read_accum(ctx)?
+    };
     Ok(resolve_rgba8(&accum, opts.exposure, opts.tonemap))
 }
 
@@ -457,6 +466,87 @@ pub fn run(opts: &RenderOpts, mr: &MorphRetargetOpts) -> Result<()> {
         };
         let rgba = render_frame(&ctx, &scene, opts, mr.samples)?;
         save_rgba(rt_png, &rgba, opts.width, opts.height)?;
+    }
+
+    if let Some(anim_dir) = &mr.anim_dir {
+        std::fs::create_dir_all(anim_dir)?;
+        let head_pos = tall_skel
+            .find_joint("Head")
+            .map_or(Vec3::new(0.0, 1.58, 0.0), |i| {
+                tall_skel.world_rest_positions()[i]
+            });
+        let seq_presets = [
+            EmotionPreset::Neutral,
+            EmotionPreset::Blink,
+            EmotionPreset::Smile,
+            EmotionPreset::Talk,
+            EmotionPreset::Angry,
+        ];
+        let to_vec = |p: EmotionPreset| -> Vec<f32> {
+            let mut v = vec![0.0f32; tall_morphs.targets.len()];
+            for (nm, val) in p.weights() {
+                if let Some(ti) = tall_morphs.find_target(nm) {
+                    v[ti] = val;
+                }
+            }
+            v
+        };
+        let keys: Vec<Vec<f32>> = seq_presets.into_iter().map(to_vec).collect();
+        let total_frames = 150u32;
+        let pose = tall_skel.rest_pose();
+        let mut dn_opts = opts.clone();
+        dn_opts.denoise = true;
+        for f in 0..total_frames {
+            let u = f as f32 / (total_frames - 1) as f32;
+            let seg_f = u * (keys.len() - 1) as f32;
+            let i0 = (seg_f.floor() as usize).min(keys.len() - 2);
+            let frac = seg_f - i0 as f32;
+            let s = frac * frac * (3.0 - 2.0 * frac);
+            let w_vec: Vec<f32> = keys[i0]
+                .iter()
+                .zip(keys[i0 + 1].iter())
+                .map(|(&a, &b)| a + (b - a) * s)
+                .collect();
+            let morphed = skin_mesh_with_morphs(
+                &tall_uv,
+                Some(&tall_morphs),
+                Some(&w_vec),
+                &tall_skel,
+                &tall_w,
+                &pose,
+                SkinMode::DualQuaternion,
+            )
+            .map_err(|e| anyhow!(e))?;
+            let mut materials = vec![Material::principled(
+                "FaceClay",
+                Vec3::new(0.76, 0.64, 0.56),
+                0.05,
+                0.42,
+            )];
+            let mut meshes = vec![morphed];
+            studio_lights(&mut materials, &mut meshes);
+            let ang = (74.0 + u * 30.0).to_radians();
+            let dist = 0.56 - 0.06 * (u * std::f32::consts::PI).sin();
+            let scene = Scene {
+                meshes,
+                materials,
+                camera: Camera {
+                    position: head_pos + Vec3::new(ang.cos() * dist, 0.03, ang.sin() * dist),
+                    target: head_pos + Vec3::new(0.0, -0.02, 0.04),
+                    up: Vec3::Y,
+                    vfov_deg: 30.0,
+                },
+                environment: Vec3::splat(0.10),
+                textures: Vec::new(),
+            };
+            let rgba = render_frame(&ctx, &scene, &dn_opts, mr.samples)?;
+            save_rgba(
+                &anim_dir.join(format!("frame_{f:04}.png")),
+                &rgba,
+                opts.width,
+                opts.height,
+            )?;
+        }
     }
 
     if let Some(posed_path) = &mr.posed_glb {

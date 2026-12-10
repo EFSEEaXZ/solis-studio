@@ -11,10 +11,9 @@ use solis_core::graph::{Node, Transform};
 use solis_core::scene::{Camera, Material, Mesh, Scene};
 use solis_core::tonemap::resolve_rgba8;
 use solis_gamedev::{
-    bake_maps, bake_smart_textures, export_scene_glb, unwrap_uv, BakeConfig, SmartPreset,
-    SmartTexConfig, UvConfig,
+    bake_maps, bake_smart_textures, unwrap_uv, BakeConfig, SmartPreset, SmartTexConfig, UvConfig,
 };
-use solis_gpu::{GpuContext, PathTracer};
+use solis_gpu::{read_vec4, Denoiser, GpuContext, PathTracer};
 use solis_model::{mesh_csg, Blend, Csg, Primitive, Xform};
 use solis_phys::{ColliderKind, CollisionProxy, DecomposeConfig};
 use solis_rig::{skin_mesh, SkinConfig, SkinMode};
@@ -39,6 +38,7 @@ pub struct PrefabAssetOpts {
     pub contact_sheet: Option<PathBuf>,
     pub collider_preview: Option<PathBuf>,
     pub posed_glb: Option<PathBuf>,
+    pub anim_dir: Option<PathBuf>,
 }
 
 fn pick_mesh(scene: &Scene, name: Option<&str>) -> Result<usize> {
@@ -466,16 +466,53 @@ pub fn run(opts: &RenderOpts, p: &PrefabAssetOpts) -> Result<()> {
     if let Some(sheet_png) = &p.contact_sheet {
         render_phases_sheet(&ctx, &mut ed, mesh_idx, opts, p.samples, sheet_png)?;
     }
-    if let Some(posed_path) = &p.posed_glb {
-        if let Some(ci) = asset_ref.clips.iter().position(|c| c.name == "AttackSlash") {
-            let t = asset_ref.clips[ci].duration * 0.45;
-            let _ = ed.set_rig_time(mesh_idx, Some(ci), t, Some(SkinMode::DualQuaternion), None);
+    if let Some(anim_dir) = &p.anim_dir {
+        std::fs::create_dir_all(anim_dir)?;
+        let run_ci = asset_ref.clips.iter().position(|c| c.name == "Run");
+        let atk_ci = asset_ref.clips.iter().position(|c| c.name == "AttackSlash");
+        let total_frames = 210u32;
+        for f in 0..total_frames {
+            let u = f as f32 / (total_frames - 1) as f32;
+            let (ci, t) = if f < 90 {
+                let d = run_ci.map_or(1.0, |i| asset_ref.clips[i].duration);
+                (run_ci, (f as f32 / 89.0) * d)
+            } else {
+                let d = atk_ci.map_or(1.0, |i| asset_ref.clips[i].duration);
+                (atk_ci, ((f - 90) as f32 / 119.0) * d)
+            };
+            if let Some(c) = ci {
+                let _ = ed.set_rig_time(mesh_idx, Some(c), t, Some(SkinMode::DualQuaternion), None);
+            }
+            let ang = (36.0 + u * 64.0).to_radians();
+            let dist = 2.55 - 0.35 * u;
+            let cam = Camera {
+                position: Vec3::new(ang.cos() * dist, 1.22 - 0.12 * u, ang.sin() * dist),
+                target: Vec3::new(0.0, 0.90, 0.0),
+                up: Vec3::Y,
+                vfov_deg: 34.0,
+            };
+            let mut s = ed.graph.bake();
+            s.camera = cam;
+            let mut tracer = PathTracer::new(&ctx, &s, opts.width, opts.height, opts.max_bounces)?;
+            apply_env(&ctx, &mut tracer, opts)?;
+            tracer.set_sampler(opts.sampler);
+            tracer.set_seed(f);
+            while tracer.samples() < p.samples {
+                let step = (p.samples - tracer.samples()).min(8);
+                tracer.render_samples(&ctx, step)?;
+            }
+            let dn = Denoiser::new(&ctx, &tracer, 5)?;
+            let mut enc = ctx.device.create_command_encoder(&Default::default());
+            dn.encode(&mut enc);
+            ctx.queue.submit([enc.finish()]);
+            let rgba = resolve_rgba8(&read_vec4(&ctx, dn.output())?, opts.exposure, opts.tonemap);
+            save_rgba(
+                &anim_dir.join(format!("frame_{f:04}.png")),
+                &rgba,
+                opts.width,
+                opts.height,
+            )?;
         }
-        if let Some(parent) = posed_path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
-        }
-        let scene_bytes = export_scene_glb(&ed.graph, aspect).map_err(|e| anyhow!(e))?;
-        std::fs::write(posed_path, &scene_bytes)?;
     }
 
     let report = serde_json::json!({

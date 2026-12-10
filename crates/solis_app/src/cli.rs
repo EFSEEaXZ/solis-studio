@@ -237,6 +237,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
     let mut head_sheet: Option<PathBuf> = None;
     let mut retarget_sheet: Option<PathBuf> = None;
     let mut posed_glb: Option<PathBuf> = None;
+    let mut anim_dir: Option<PathBuf> = None;
     let mut gpu_instancing = true;
     let mut positional: Vec<String> = Vec::new();
     let mut it = args.into_iter();
@@ -352,6 +353,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
             "--head-sheet" => head_sheet = Some(PathBuf::from(value("--head-sheet")?)),
             "--retarget-sheet" => retarget_sheet = Some(PathBuf::from(value("--retarget-sheet")?)),
             "--posed-glb" => posed_glb = Some(PathBuf::from(value("--posed-glb")?)),
+            "--anim-dir" => anim_dir = Some(PathBuf::from(value("--anim-dir")?)),
             "--no-instancing" => gpu_instancing = false,
             s if s.starts_with('-') => bail!("unknown option '{s}'\n\n{USAGE}"),
             s => positional.push(s.to_owned()),
@@ -467,6 +469,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
                     contact_sheet,
                     collider_preview,
                     posed_glb,
+                    anim_dir,
                 },
             ))
         }
@@ -504,6 +507,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
                     maps_sheet,
                     maps_dir,
                     gpu_instancing,
+                    anim_dir,
                 },
             ))
         }
@@ -517,6 +521,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
                     head_sheet,
                     retarget_sheet,
                     posed_glb,
+                    anim_dir,
                 },
             ))
         }

@@ -14,7 +14,7 @@ use solis_core::glam::Vec3;
 use solis_core::graph::SceneGraph;
 use solis_core::scene::Camera;
 use solis_core::tonemap::{resolve_rgba8, ToneMap};
-use solis_gpu::{GpuContext, PathTracer};
+use solis_gpu::{read_vec4, Denoiser, GpuContext, PathTracer};
 
 use crate::cli::RenderOpts;
 use crate::headless::save_rgba;
@@ -69,6 +69,8 @@ struct Shot {
     /// Frames before this are simulated but not rendered (resume an interrupted shot).
     #[serde(default)]
     start_frame: u32,
+    #[serde(default)]
+    denoise: bool,
 }
 
 fn lerp_keys(keys: &[[f32; 2]], f: f32) -> f32 {
@@ -209,7 +211,15 @@ pub fn run(shot_path: &Path, out_dir: &Path) -> Result<()> {
             let n = (shot.samples - t.samples()).min(8);
             t.render_samples(&ctx, n)?;
         }
-        let rgba = resolve_rgba8(&t.read_accum(&ctx)?, opts.exposure, opts.tonemap);
+        let rgba = if shot.denoise {
+            let dn = Denoiser::new(&ctx, t, 5)?;
+            let mut enc = ctx.device.create_command_encoder(&Default::default());
+            dn.encode(&mut enc);
+            ctx.queue.submit([enc.finish()]);
+            resolve_rgba8(&read_vec4(&ctx, dn.output())?, opts.exposure, opts.tonemap)
+        } else {
+            resolve_rgba8(&t.read_accum(&ctx)?, opts.exposure, opts.tonemap)
+        };
         save_rgba(
             &out_dir.join(format!("frame_{f:04}.png")),
             &rgba,

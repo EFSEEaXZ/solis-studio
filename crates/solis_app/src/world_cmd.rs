@@ -8,7 +8,7 @@ use anyhow::{anyhow, Context, Result};
 use solis_core::glam::{Vec2, Vec3};
 use solis_core::scene::{Camera, Material, Mesh, Scene};
 use solis_core::tonemap::resolve_rgba8;
-use solis_gpu::{GpuContext, PathTracer};
+use solis_gpu::{read_vec4, Denoiser, GpuContext, PathTracer};
 use solis_world::{
     BiomePreset, BlockoutConfig, BlockoutPreset, ErosionConfig, PropKind, ScatterConfig,
     SplatChannel, TerrainConfig,
@@ -36,6 +36,7 @@ pub struct WorldAssetOpts {
     pub maps_sheet: Option<PathBuf>,
     pub maps_dir: Option<PathBuf>,
     pub gpu_instancing: bool,
+    pub anim_dir: Option<PathBuf>,
 }
 
 fn add_sun_disk(scene: &mut Scene, pos: Vec3, radius: f32, radiance: Vec3) {
@@ -82,7 +83,15 @@ fn render_view(
         tracer.render_samples(ctx, step)?;
         done += step;
     }
-    let accum = tracer.read_accum(ctx)?;
+    let accum = if opts.denoise {
+        let dn = Denoiser::new(ctx, &tracer, 5)?;
+        let mut enc = ctx.device.create_command_encoder(&Default::default());
+        dn.encode(&mut enc);
+        ctx.queue.submit([enc.finish()]);
+        read_vec4(ctx, dn.output())?
+    } else {
+        tracer.read_accum(ctx)?
+    };
     Ok(resolve_rgba8(&accum, opts.exposure, opts.tonemap))
 }
 
@@ -264,6 +273,44 @@ pub fn run(opts: &RenderOpts, wopts: &WorldAssetOpts) -> Result<()> {
         let left = render_view(&ctx, &mut render_scene, overview_cam, opts, wopts.samples)?;
         let right = render_view(&ctx, &mut render_scene, closeup_cam, opts, wopts.samples)?;
         side_by_side_png(&left, &right, opts.width, opts.height, preview_path)?;
+    }
+
+    if let Some(anim_dir) = &wopts.anim_dir {
+        std::fs::create_dir_all(anim_dir)?;
+        let ctx = GpuContext::headless()?;
+        let mut render_scene = ed.graph.bake();
+        render_scene.environment = Vec3::new(0.45, 0.64, 0.92);
+        add_sun_disk(
+            &mut render_scene,
+            Vec3::new(42.0, 52.0, 30.0),
+            9.0,
+            Vec3::new(36.0, 33.0, 27.0),
+        );
+        let c = Vec3::new(b_stats.center_xz[0], b_stats.base_y, b_stats.center_xz[1]);
+        let mut dn_opts = opts.clone();
+        dn_opts.hdri = None;
+        dn_opts.denoise = true;
+        let total_frames = 300u32;
+        for f in 0..total_frames {
+            let u = f as f32 / (total_frames - 1) as f32;
+            let s = u * u * (3.0 - 2.0 * u);
+            let ang = (28.0 + s * 95.0).to_radians();
+            let rad = 24.0 - 9.0 * s;
+            let y = c.y + 13.5 - 6.5 * s;
+            let cam = Camera {
+                position: Vec3::new(c.x + ang.cos() * rad, y, c.z + ang.sin() * rad),
+                target: c + Vec3::new(0.0, 2.2, 0.0),
+                up: Vec3::Y,
+                vfov_deg: 42.0,
+            };
+            let rgba = render_view(&ctx, &mut render_scene, cam, &dn_opts, wopts.samples)?;
+            save_rgba(
+                &anim_dir.join(format!("frame_{f:04}.png")),
+                &rgba,
+                opts.width,
+                opts.height,
+            )?;
+        }
     }
 
     let report = serde_json::json!({
