@@ -10,7 +10,7 @@ use solis_phys::{
     generate_collision_proxies, CollisionProxy, DecomposeConfig, DecomposeStats, TriMesh,
 };
 use solis_rig::{
-    clamp_pose_to_ground, decompose_matrix_to_transform, generate_game_clip, skin_mesh,
+    clamp_pose_to_ground, decompose_matrix_to_transform, generate_game_clip, skin_mesh_with_morphs,
     solve_fabrik, solve_two_bone_ik, AttachmentSocket, FabrikParams, FootLockConfig, GameClip,
     IkResult, JointConstraint, Pose, TwoBoneIkParams,
 };
@@ -117,7 +117,19 @@ impl Editor {
             .ok_or_else(|| "rest mesh missing".to_owned())?
             .clone();
         let mesh = if let Some(w) = &asset.weights {
-            skin_mesh(&rest, &asset.skeleton, w, &pose, asset.skin_mode)?
+            let mw = asset.effective_morph_weights();
+            skin_mesh_with_morphs(
+                &rest,
+                asset.morphs.as_ref(),
+                mw.as_deref(),
+                &asset.skeleton,
+                w,
+                &pose,
+                asset.skin_mode,
+            )?
+        } else if let Some(ms) = &asset.morphs {
+            let mw = asset.effective_morph_weights();
+            ms.apply_to_mesh(&rest, mw.as_deref())?
         } else {
             rest
         };
@@ -391,7 +403,19 @@ impl Editor {
             .clone();
         let mesh = if let Some(w) = &asset.weights {
             let pose = asset.effective_pose(foot_lock, local_gy);
-            skin_mesh(&rest, &asset.skeleton, w, &pose, asset.skin_mode)?
+            let mw = asset.effective_morph_weights();
+            skin_mesh_with_morphs(
+                &rest,
+                asset.morphs.as_ref(),
+                mw.as_deref(),
+                &asset.skeleton,
+                w,
+                &pose,
+                asset.skin_mode,
+            )?
+        } else if let Some(ms) = &asset.morphs {
+            let mw = asset.effective_morph_weights();
+            ms.apply_to_mesh(&rest, mw.as_deref())?
         } else {
             rest
         };
@@ -526,6 +550,7 @@ impl Editor {
             textures: &self.graph.textures,
             skeleton: asset.map(|a| &a.skeleton),
             weights: asset.and_then(|a| a.weights.as_ref()),
+            morphs: asset.and_then(|a| a.morphs.as_ref()),
             clips: asset.map_or(&empty_clips[..], |a| a.clips.as_slice()),
             sockets: if include_sockets {
                 asset.map_or(&empty_sockets[..], |a| a.sockets.as_slice())

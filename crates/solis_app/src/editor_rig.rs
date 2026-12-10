@@ -16,8 +16,9 @@ use solis_gamedev::export_animated_glb;
 use solis_gpu::{DeformRefit, DeformVertex};
 use solis_rig::{
     auto_skin, clamp_pose_to_ground, default_sockets_for, generate_clip, generate_starter_clips,
-    skin_mesh, AnimationClip, AttachmentSocket, ChannelTarget, FootLockConfig, Interpolation, Pose,
-    RigPreset, Skeleton, SkinConfig, SkinMode, SkinStats, SkinWeights, StarterClip,
+    skin_mesh_with_morphs, AnimationClip, AttachmentSocket, ChannelTarget, FootLockConfig,
+    Interpolation, MorphSet, Pose, RigPreset, Skeleton, SkinConfig, SkinMode, SkinStats,
+    SkinWeights, StarterClip,
 };
 
 use super::Editor;
@@ -43,6 +44,7 @@ pub struct RigAsset {
     pub rest_mesh: usize,
     pub skeleton: Skeleton,
     pub weights: Option<SkinWeights>,
+    pub morphs: Option<MorphSet>,
     pub clips: Vec<AnimationClip>,
     pub active_clip: usize,
     pub skin_mode: SkinMode,
@@ -84,6 +86,34 @@ impl RigAsset {
         pose
     }
 
+    /// Evaluates active morph weights (from active clip's `Weights` track if present, else
+    /// manual `MorphSet::weights`).
+    pub fn effective_morph_weights(&self) -> Option<Vec<f32>> {
+        let ms = self.morphs.as_ref()?;
+        if ms.targets.is_empty() {
+            return None;
+        }
+        let n = ms.targets.len();
+        if self.custom_pose.is_none() {
+            if let Some(w) = self
+                .clips
+                .get(self.active_clip)
+                .and_then(|c| c.sample_morph_weights(self.time))
+            {
+                let mut out = vec![0.0; n];
+                for (i, slot) in out.iter_mut().enumerate() {
+                    *slot = w.get(i).copied().unwrap_or(0.0);
+                }
+                return Some(out);
+            }
+        }
+        let mut out = vec![0.0; n];
+        for (i, slot) in out.iter_mut().enumerate() {
+            *slot = ms.weights.get(i).copied().unwrap_or(0.0);
+        }
+        Some(out)
+    }
+
     pub fn active_duration(&self) -> f32 {
         self.clips
             .get(self.active_clip)
@@ -107,6 +137,10 @@ pub struct RigState {
     pub last_skin: Option<SkinStats>,
     pub last_refit_ms: f64,
     pub assets: BTreeMap<usize, RigAsset>,
+    pub imported_rig: Option<(Skeleton, Vec<AnimationClip>)>,
+    pub import_glb_path: String,
+    pub selected_imported_clip: usize,
+    pub morph_status: Option<String>,
     // Live GPU playback state (used by `editor_rig_sync.rs`).
     pub playing: bool,
     pub play_node: Option<usize>,
@@ -137,6 +171,10 @@ impl Default for RigState {
             last_skin: None,
             last_refit_ms: 0.0,
             assets: BTreeMap::new(),
+            imported_rig: None,
+            import_glb_path: "external_anim.glb".to_owned(),
+            selected_imported_clip: 0,
+            morph_status: None,
             playing: false,
             play_node: None,
             play_slot: None,
@@ -258,6 +296,7 @@ impl Editor {
             rest_mesh: rest_idx,
             skeleton,
             weights: None,
+            morphs: None,
             clips,
             active_clip,
             skin_mode: self.rig.skin_mode,
@@ -314,7 +353,19 @@ impl Editor {
                 self.rig.foot_lock,
                 self.local_ground_y(node, self.rig.ground_y),
             );
-            skin_mesh(&rest, &asset.skeleton, w, &pose, asset.skin_mode)?
+            let mw = asset.effective_morph_weights();
+            skin_mesh_with_morphs(
+                &rest,
+                asset.morphs.as_ref(),
+                mw.as_deref(),
+                &asset.skeleton,
+                w,
+                &pose,
+                asset.skin_mode,
+            )?
+        } else if let Some(ms) = &asset.morphs {
+            let mw = asset.effective_morph_weights();
+            ms.apply_to_mesh(&rest, mw.as_deref())?
         } else {
             rest
         };
@@ -411,7 +462,19 @@ impl Editor {
                 self.rig.foot_lock,
                 self.local_ground_y(node, self.rig.ground_y),
             );
-            skin_mesh(&rest, &asset.skeleton, w, &pose, asset.skin_mode)?
+            let mw = asset.effective_morph_weights();
+            skin_mesh_with_morphs(
+                &rest,
+                asset.morphs.as_ref(),
+                mw.as_deref(),
+                &asset.skeleton,
+                w,
+                &pose,
+                asset.skin_mode,
+            )?
+        } else if let Some(ms) = &asset.morphs {
+            let mw = asset.effective_morph_weights();
+            ms.apply_to_mesh(&rest, mw.as_deref())?
         } else {
             rest
         };
@@ -462,7 +525,19 @@ impl Editor {
                 self.rig.foot_lock,
                 self.local_ground_y(node, self.rig.ground_y),
             );
-            skin_mesh(&rest, &asset.skeleton, w, &pose, asset.skin_mode)?
+            let mw = asset.effective_morph_weights();
+            skin_mesh_with_morphs(
+                &rest,
+                asset.morphs.as_ref(),
+                mw.as_deref(),
+                &asset.skeleton,
+                w,
+                &pose,
+                asset.skin_mode,
+            )?
+        } else if let Some(ms) = &asset.morphs {
+            let mw = asset.effective_morph_weights();
+            ms.apply_to_mesh(&rest, mw.as_deref())?
         } else {
             rest
         };

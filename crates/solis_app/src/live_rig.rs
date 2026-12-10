@@ -226,6 +226,7 @@ fn parse_key_value(target: ChannelTarget, args: &Value) -> Result<KeyValue> {
                 "rotation value must be [x, y, z, w] quaternion or [rx, ry, rz] Euler degrees"
             ),
         },
+        ChannelTarget::Weights => bail!("use set_morph_weights to keyframe morph weights"),
     }
 }
 

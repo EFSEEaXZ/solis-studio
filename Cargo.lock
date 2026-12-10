@@ -1991,6 +1991,7 @@ name = "solis_rig"
 version = "1.0.0"
 dependencies = [
  "glam",
+ "gltf",
  "serde",
  "solis_core",
  "solis_model",

@@ -4,7 +4,7 @@ use glam::{Quat, Vec3};
 use serde_json::{json, Value};
 use solis_core::graph::Transform;
 use solis_core::scene::{Camera, Material, Mesh, Texture};
-use solis_rig::{AnimationClip, ChannelValues, Skeleton, SkinWeights};
+use solis_rig::{AnimationClip, ChannelTarget, ChannelValues, Skeleton, SkinWeights};
 
 use crate::glb::GlbBuilder;
 
@@ -77,11 +77,28 @@ pub(crate) fn push_animations(
     joint_base: usize,
     clips: &[AnimationClip],
 ) -> Result<(), String> {
+    push_animations_with_morphs(b, Some(skeleton), joint_base, 0, 0, clips)
+}
+
+pub(crate) fn push_animations_with_morphs(
+    b: &mut GlbBuilder,
+    skeleton: Option<&Skeleton>,
+    joint_base: usize,
+    mesh_node_idx: usize,
+    morph_count: usize,
+    clips: &[AnimationClip],
+) -> Result<(), String> {
+    let joint_len = skeleton.map_or(0, |s| s.joints.len());
     for clip in clips {
         let mut samplers = Vec::new();
         let mut channels = Vec::new();
         for ch in &clip.channels {
-            if ch.joint >= skeleton.joints.len()
+            let is_weights = ch.target == ChannelTarget::Weights;
+            if is_weights {
+                if morph_count == 0 || ch.times.is_empty() || ch.times.len() != ch.values.len() {
+                    continue;
+                }
+            } else if ch.joint >= joint_len
                 || ch.times.is_empty()
                 || ch.times.len() != ch.values.len()
             {
@@ -111,6 +128,30 @@ pub(crate) fn push_animations(
                     let flat: Vec<f32> = qs.iter().flat_map(|&q| unit_quat(q).to_array()).collect();
                     b.floats_raw(&flat, 4, "VEC4", false, None)
                 }
+                ChannelValues::Weights { stride, data } => {
+                    let expected = ch.times.len() * morph_count;
+                    if *stride != morph_count || data.len() != expected {
+                        let mut adapted = Vec::with_capacity(expected);
+                        for k in 0..ch.times.len() {
+                            for m in 0..morph_count {
+                                let v = if m < *stride {
+                                    data.get(k * *stride + m).copied().unwrap_or(0.0)
+                                } else {
+                                    0.0
+                                };
+                                adapted.push(if v.is_finite() { v } else { 0.0 });
+                            }
+                        }
+                        b.floats_raw(&adapted, 1, "SCALAR", false, None)
+                    } else {
+                        b.floats_raw(data, 1, "SCALAR", false, None)
+                    }
+                }
+            };
+            let target_node = if is_weights {
+                mesh_node_idx
+            } else {
+                joint_base + ch.joint
             };
             let sampler_idx = samplers.len();
             samplers.push(json!({
@@ -121,7 +162,7 @@ pub(crate) fn push_animations(
             channels.push(json!({
                 "sampler": sampler_idx,
                 "target": {
-                    "node": joint_base + ch.joint,
+                    "node": target_node,
                     "path": ch.target.gltf_path(),
                 }
             }));

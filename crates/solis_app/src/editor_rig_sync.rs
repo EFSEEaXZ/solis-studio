@@ -6,7 +6,7 @@ use anyhow::Result;
 use solis_core::glam::Vec3;
 use solis_core::graph::SceneGraph;
 use solis_gpu::{DeformRefit, GpuContext, PathTracer};
-use solis_rig::{skin_mesh, skin_to_deform_verts, SkinMode};
+use solis_rig::{skin_mesh_with_morphs, skin_to_deform_verts_with_morphs, SkinMode};
 
 use super::deform::{MAX_SAH_GROWTH, QUALITY_INTERVAL};
 use super::Editor;
@@ -195,12 +195,19 @@ impl Editor {
         };
         let local_gy = self.local_ground_y(node, self.rig.ground_y);
         let pose = asset.effective_pose(self.rig.foot_lock, local_gy);
+        let mw = asset.effective_morph_weights();
         let t0 = Instant::now();
         let attachments_moved = self.apply_socket_transforms_for(node, &asset, &pose);
 
-        if let Ok(deformed) =
-            skin_mesh(&rest_mesh, &asset.skeleton, weights, &pose, asset.skin_mode)
-        {
+        if let Ok(deformed) = skin_mesh_with_morphs(
+            &rest_mesh,
+            asset.morphs.as_ref(),
+            mw.as_deref(),
+            &asset.skeleton,
+            weights,
+            &pose,
+            asset.skin_mode,
+        ) {
             if let Some(m) = self.graph.meshes.get_mut(slot) {
                 m.positions = deformed.positions;
                 m.normals = deformed.normals;
@@ -215,8 +222,10 @@ impl Editor {
             && self.rig.gpu.is_some();
         if can_refit {
             if let Some(gpu) = self.rig.gpu.as_ref() {
-                if skin_to_deform_verts(
+                if skin_to_deform_verts_with_morphs(
                     &rest_mesh,
+                    asset.morphs.as_ref(),
+                    mw.as_deref(),
                     &asset.skeleton,
                     weights,
                     &pose,

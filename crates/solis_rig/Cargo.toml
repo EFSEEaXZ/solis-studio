@@ -12,6 +12,7 @@ doctest = false
 solis_core.workspace = true
 glam.workspace = true
 serde.workspace = true
+gltf.workspace = true
 
 [dev-dependencies]
 solis_model.workspace = true

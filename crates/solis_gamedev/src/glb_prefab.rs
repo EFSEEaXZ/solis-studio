@@ -9,10 +9,10 @@ use solis_core::glam::Vec3;
 use solis_core::graph::Transform;
 use solis_core::scene::{Camera, Material, Mesh, Texture};
 use solis_phys::{CollisionProxy, TriMesh};
-use solis_rig::{AnimationClip, AttachmentSocket, Skeleton, SkinWeights};
+use solis_rig::{AnimationClip, AttachmentSocket, MorphSet, Skeleton, SkinWeights};
 
 use crate::glb::GlbBuilder;
-use crate::glb_anim::{push_animations, push_skin};
+use crate::glb_anim::{push_animations_with_morphs, push_skin};
 
 pub struct PrefabAttachment<'a> {
     pub socket_name: String,
@@ -27,6 +27,7 @@ pub struct GamePrefabInput<'a> {
     pub textures: &'a [Texture],
     pub skeleton: Option<&'a Skeleton>,
     pub weights: Option<&'a SkinWeights>,
+    pub morphs: Option<&'a MorphSet>,
     pub clips: &'a [AnimationClip],
     pub sockets: &'a [AttachmentSocket],
     pub attachments: &'a [PrefabAttachment<'a>],
@@ -84,6 +85,7 @@ pub fn export_game_prefab_glb(input: &GamePrefabInput<'_>) -> Result<Vec<u8>, St
 
     materials.push(b.material(input.material, input.textures, &mut used_ext)?);
 
+    let morph_count = input.morphs.map_or(0, |m| m.targets.len());
     let is_skinned = match (input.skeleton, input.weights) {
         (Some(skel), Some(w)) => {
             if w.joint_count != skel.joints.len() {
@@ -93,7 +95,7 @@ pub fn export_game_prefab_glb(input: &GamePrefabInput<'_>) -> Result<Vec<u8>, St
                     skel.joints.len()
                 ));
             }
-            meshes.push(b.mesh(input.mesh, 0, Some(w))?);
+            meshes.push(b.mesh_with_morphs(input.mesh, 0, Some(w), input.morphs)?);
             nodes.push(json!({
                 "name": input.mesh.name,
                 "mesh": 0,
@@ -102,7 +104,7 @@ pub fn export_game_prefab_glb(input: &GamePrefabInput<'_>) -> Result<Vec<u8>, St
             true
         }
         _ => {
-            meshes.push(b.mesh(input.mesh, 0, None)?);
+            meshes.push(b.mesh_with_morphs(input.mesh, 0, None, input.morphs)?);
             nodes.push(json!({
                 "name": input.mesh.name,
                 "mesh": 0,
@@ -118,8 +120,15 @@ pub fn export_game_prefab_glb(input: &GamePrefabInput<'_>) -> Result<Vec<u8>, St
         let joint_base = nodes.len();
         let (_skin_idx, skel_roots) = push_skin(&mut b, skel, &mut nodes)?;
         root_children.extend(skel_roots);
-        if is_skinned && !input.clips.is_empty() {
-            push_animations(&mut b, skel, joint_base, input.clips)?;
+        if (is_skinned || morph_count > 0) && !input.clips.is_empty() {
+            push_animations_with_morphs(
+                &mut b,
+                Some(skel),
+                joint_base,
+                0,
+                morph_count,
+                input.clips,
+            )?;
         }
 
         // Add empty socket nodes strictly as children of target joint nodes.
@@ -165,6 +174,8 @@ pub fn export_game_prefab_glb(input: &GamePrefabInput<'_>) -> Result<Vec<u8>, St
             }));
             append_child(&mut nodes[sock_idx], att_node_idx);
         }
+    } else if morph_count > 0 && !input.clips.is_empty() {
+        push_animations_with_morphs(&mut b, None, 0, 0, morph_count, input.clips)?;
     }
 
     if !input.colliders.is_empty() {

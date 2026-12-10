@@ -131,6 +131,7 @@ fn prefab_glb_roundtrips_multi_clip_sockets_weapon_and_colonly_hulls() {
         textures: &[],
         skeleton: Some(&skel),
         weights: Some(&weights),
+        morphs: None,
         clips: &clips,
         sockets: &sockets,
         attachments: &[PrefabAttachment {

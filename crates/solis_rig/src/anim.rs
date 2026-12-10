@@ -39,6 +39,7 @@ pub enum ChannelTarget {
     Translation,
     Rotation,
     Scale,
+    Weights,
 }
 
 impl ChannelTarget {
@@ -47,6 +48,7 @@ impl ChannelTarget {
             Self::Translation => "translation",
             Self::Rotation => "rotation",
             Self::Scale => "scale",
+            Self::Weights => "weights",
         }
     }
 
@@ -55,6 +57,7 @@ impl ChannelTarget {
             "translation" | "pos" | "position" => Some(Self::Translation),
             "rotation" | "rot" => Some(Self::Rotation),
             "scale" => Some(Self::Scale),
+            "weights" | "morph" | "morph_weights" => Some(Self::Weights),
             _ => None,
         }
     }
@@ -94,6 +97,7 @@ impl StarterClip {
 pub enum ChannelValues {
     Vec3(Vec<Vec3>),
     Quat(Vec<Quat>),
+    Weights { stride: usize, data: Vec<f32> },
 }
 
 impl ChannelValues {
@@ -101,6 +105,7 @@ impl ChannelValues {
         match self {
             Self::Vec3(v) => v.len(),
             Self::Quat(v) => v.len(),
+            Self::Weights { stride, data } => data.len() / (*stride).max(1),
         }
     }
 
@@ -151,6 +156,27 @@ impl AnimChannel {
             q1 = -q1;
         }
         Some(q0.slerp(q1, u).normalize())
+    }
+
+    pub fn sample_weights(&self, t: f32) -> Option<Vec<f32>> {
+        let ChannelValues::Weights { stride, data } = &self.values else {
+            return None;
+        };
+        let s = (*stride).max(1);
+        let (i0, i1, u) = bracket(&self.times, t)?;
+        let base0 = i0 * s;
+        let w0 = data.get(base0..base0 + s)?;
+        if self.interpolation == Interpolation::Step || i0 == i1 {
+            return Some(w0.to_vec());
+        }
+        let base1 = i1 * s;
+        let w1 = data.get(base1..base1 + s).unwrap_or(w0);
+        Some(
+            w0.iter()
+                .zip(w1.iter())
+                .map(|(&a, &b)| a + (b - a) * u)
+                .collect(),
+        )
     }
 }
 
@@ -227,9 +253,25 @@ impl AnimationClip {
                         pose.scales[ch.joint] = s.max(Vec3::splat(1e-4));
                     }
                 }
+                ChannelTarget::Weights => {}
             }
         }
         pose
+    }
+
+    /// Evaluates morph target weights at `time` (seconds), if this clip drives `Weights`.
+    pub fn sample_morph_weights(&self, time: f32) -> Option<Vec<f32>> {
+        let t = if !time.is_finite() {
+            0.0
+        } else if self.looping && self.duration > 1e-6 {
+            time.rem_euclid(self.duration)
+        } else {
+            time.clamp(0.0, self.duration.max(0.0))
+        };
+        self.channels
+            .iter()
+            .find(|c| c.target == ChannelTarget::Weights)
+            .and_then(|c| c.sample_weights(t))
     }
 
     fn channel_mut(
@@ -249,6 +291,10 @@ impl AnimationClip {
         let values = match target {
             ChannelTarget::Rotation => ChannelValues::Quat(Vec::new()),
             ChannelTarget::Translation | ChannelTarget::Scale => ChannelValues::Vec3(Vec::new()),
+            ChannelTarget::Weights => ChannelValues::Weights {
+                stride: 1,
+                data: Vec::new(),
+            },
         };
         self.channels.push(AnimChannel {
             joint,
@@ -259,6 +305,60 @@ impl AnimationClip {
         });
         let last = self.channels.len() - 1;
         &mut self.channels[last]
+    }
+
+    /// Inserts or replaces a morph weight vector keyframe at `time` (seconds).
+    pub fn set_morph_weights_key(
+        &mut self,
+        time: f32,
+        weights: &[f32],
+        interp: Interpolation,
+    ) -> Result<(), String> {
+        if !time.is_finite() || time < 0.0 || weights.is_empty() {
+            return Err(
+                "morph weights keyframe requires non-empty weights and finite time >= 0".to_owned(),
+            );
+        }
+        if weights.iter().any(|w| !w.is_finite()) {
+            return Err("morph weights must be finite".to_owned());
+        }
+        let stride = weights.len();
+        if let Some(idx) = self
+            .channels
+            .iter()
+            .position(|c| c.target == ChannelTarget::Weights)
+        {
+            let ch = &mut self.channels[idx];
+            ch.interpolation = interp;
+            if let ChannelValues::Weights { stride: s, data } = &mut ch.values {
+                if *s != stride {
+                    *s = stride;
+                    ch.times.clear();
+                    data.clear();
+                }
+                if let Some(i) = ch.times.iter().position(|&t| (t - time).abs() < 1e-5) {
+                    ch.times[i] = time;
+                    data[i * stride..(i + 1) * stride].copy_from_slice(weights);
+                } else {
+                    let pos = ch.times.partition_point(|&t| t < time);
+                    ch.times.insert(pos, time);
+                    data.splice(pos * stride..pos * stride, weights.iter().copied());
+                }
+            }
+        } else {
+            self.channels.push(AnimChannel {
+                joint: 0,
+                target: ChannelTarget::Weights,
+                interpolation: interp,
+                times: vec![time],
+                values: ChannelValues::Weights {
+                    stride,
+                    data: weights.to_vec(),
+                },
+            });
+        }
+        self.duration = self.duration.max(time);
+        Ok(())
     }
 
     /// Inserts or replaces a translation keyframe at `time` (seconds).

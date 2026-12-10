@@ -5,6 +5,7 @@ use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
 use serde::{Deserialize, Serialize};
 use solis_core::scene::Mesh;
 
+use crate::morph::MorphSet;
 use crate::safe_quat;
 use crate::skeleton::Skeleton;
 use crate::skin::SkinWeights;
@@ -320,6 +321,19 @@ pub fn skin_mesh(
     pose: &Pose,
     mode: SkinMode,
 ) -> Result<Mesh, String> {
+    skin_mesh_with_morphs(rest, None, None, skeleton, weights, pose, mode)
+}
+
+/// Applies `morphs` (pre-skinning per glTF 2.0 order) and then deforms `rest` by `skeleton`.
+pub fn skin_mesh_with_morphs(
+    rest: &Mesh,
+    morphs: Option<&MorphSet>,
+    morph_weights: Option<&[f32]>,
+    skeleton: &Skeleton,
+    weights: &SkinWeights,
+    pose: &Pose,
+    mode: SkinMode,
+) -> Result<Mesh, String> {
     validate_skin_inputs(rest, skeleton, weights)?;
     let mats = skeleton.skin_matrices(pose);
     let dqs: Vec<DualQuat> = if mode == SkinMode::DualQuaternion {
@@ -329,13 +343,29 @@ pub fn skin_mesh(
     };
     let rest_norms = smooth_rest_normals(rest);
     let n = rest.positions.len();
+
+    let (base_pos, base_norm) = if let Some(ms) = morphs.filter(|m| !m.targets.is_empty()) {
+        let mut mp = vec![Vec3::ZERO; n];
+        let mut mn = vec![Vec3::Y; n];
+        ms.apply_to_buffers(
+            &rest.positions,
+            &rest_norms,
+            morph_weights,
+            &mut mp,
+            &mut mn,
+        )?;
+        (mp, mn)
+    } else {
+        (rest.positions.clone(), rest_norms)
+    };
+
     let mut positions = Vec::with_capacity(n);
     let mut normals = Vec::with_capacity(n);
     let mut tangents = rest.tangents.as_ref().map(|_| Vec::with_capacity(n));
 
     for i in 0..n {
-        let p0 = rest.positions[i];
-        let n0 = rest_norms[i];
+        let p0 = base_pos[i];
+        let n0 = base_norm[i];
         let t0 = rest.tangents.as_ref().and_then(|ts| ts.get(i).copied());
         let (p, nm, tg) = match mode {
             SkinMode::LinearBlend => {
@@ -374,6 +404,32 @@ pub fn skin_to_deform_verts(
     world_xform: Mat4,
     out: &mut Vec<[f32; 8]>,
 ) -> Result<(), String> {
+    skin_to_deform_verts_with_morphs(
+        rest,
+        None,
+        None,
+        skeleton,
+        weights,
+        pose,
+        mode,
+        world_xform,
+        out,
+    )
+}
+
+/// Morphs then skins `rest` into packed world-space GPU deform vertices.
+#[allow(clippy::too_many_arguments)]
+pub fn skin_to_deform_verts_with_morphs(
+    rest: &Mesh,
+    morphs: Option<&MorphSet>,
+    morph_weights: Option<&[f32]>,
+    skeleton: &Skeleton,
+    weights: &SkinWeights,
+    pose: &Pose,
+    mode: SkinMode,
+    world_xform: Mat4,
+    out: &mut Vec<[f32; 8]>,
+) -> Result<(), String> {
     validate_skin_inputs(rest, skeleton, weights)?;
     let mats = skeleton.skin_matrices(pose);
     let dqs: Vec<DualQuat> = if mode == SkinMode::DualQuaternion {
@@ -382,13 +438,28 @@ pub fn skin_to_deform_verts(
         Vec::new()
     };
     let rest_norms = smooth_rest_normals(rest);
+    let n = rest.positions.len();
+    let (base_pos, base_norm) = if let Some(ms) = morphs.filter(|m| !m.targets.is_empty()) {
+        let mut mp = vec![Vec3::ZERO; n];
+        let mut mn = vec![Vec3::Y; n];
+        ms.apply_to_buffers(
+            &rest.positions,
+            &rest_norms,
+            morph_weights,
+            &mut mp,
+            &mut mn,
+        )?;
+        (mp, mn)
+    } else {
+        (rest.positions.clone(), rest_norms)
+    };
     let norm_m = normal_matrix(Mat3::from_mat4(world_xform));
     out.clear();
-    out.reserve(rest.positions.len());
+    out.reserve(n);
 
-    for i in 0..rest.positions.len() {
-        let p0 = rest.positions[i];
-        let n0 = rest_norms[i];
+    for i in 0..n {
+        let p0 = base_pos[i];
+        let n0 = base_norm[i];
         let (p, nm, _) = match mode {
             SkinMode::LinearBlend => {
                 deform_vertex_lbs(p0, n0, None, weights.joints[i], weights.weights[i], &mats)

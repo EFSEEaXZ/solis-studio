@@ -24,6 +24,8 @@ pub mod hair;
 pub mod lights;
 #[path = "editor_model.rs"]
 pub mod model;
+#[path = "editor_morph.rs"]
+mod morph;
 #[path = "editor_physics.rs"]
 mod physics;
 #[path = "editor_prefab.rs"]

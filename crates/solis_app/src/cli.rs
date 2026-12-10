@@ -20,6 +20,7 @@ USAGE:
   solis rig-asset [--scene rig] -o anim.glb        auto-rig + bone-heat skin + starter clips + animated .glb
   solis prefab-asset [--scene rig] -o prefab.glb   full game prefab (Smart PBR + IK pack + sockets + -colonly)
   solis world-asset -o world.glb                   procedural terrain + erosion + biome PBR + blockout + scatter .glb
+  solis morph-retarget -o char.glb                 facial blendshapes + cross-proportion retargeting + .glb
   solis sequence shot.json -o DIR              animated shot (camera path, physics, slow motion) to PNG frames
   solis diff ours.png reference.png -o diff.png [--compare side.png] [--stats diff.json] [--gain 4]
   solis mcp [--live]                           MCP server on stdio (render, scene_info, diff;
@@ -160,6 +161,7 @@ pub enum Command {
     RigAsset(RenderOpts, crate::rig_cmd::RigAssetOpts),
     PrefabAsset(RenderOpts, crate::prefab_cmd::PrefabAssetOpts),
     WorldAsset(RenderOpts, crate::world_cmd::WorldAssetOpts),
+    MorphRetarget(RenderOpts, crate::morph_cmd::MorphRetargetOpts),
     /// Shot file and output directory of `solis sequence`.
     Sequence(PathBuf, PathBuf),
     Diff(DiffOpts),
@@ -231,6 +233,8 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
     let mut thermal_iters = 30usize;
     let mut blockout_raw: Option<String> = None;
     let mut preview: Option<PathBuf> = None;
+    let mut head_sheet: Option<PathBuf> = None;
+    let mut retarget_sheet: Option<PathBuf> = None;
     let mut positional: Vec<String> = Vec::new();
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
@@ -341,6 +345,8 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
             "--thermal" => thermal_iters = num("--thermal", &value("--thermal")?)?,
             "--blockout" => blockout_raw = Some(value("--blockout")?),
             "--preview" => preview = Some(PathBuf::from(value("--preview")?)),
+            "--head-sheet" => head_sheet = Some(PathBuf::from(value("--head-sheet")?)),
+            "--retarget-sheet" => retarget_sheet = Some(PathBuf::from(value("--retarget-sheet")?)),
             s if s.starts_with('-') => bail!("unknown option '{s}'\n\n{USAGE}"),
             s => positional.push(s.to_owned()),
         }
@@ -490,6 +496,18 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
                     preview,
                     maps_sheet,
                     maps_dir,
+                },
+            ))
+        }
+        Some("morph-retarget") => {
+            let out = output.context("morph-retarget needs -o char.glb")?;
+            Ok(Command::MorphRetarget(
+                opts,
+                crate::morph_cmd::MorphRetargetOpts {
+                    samples: samples.max(1),
+                    output: out,
+                    head_sheet,
+                    retarget_sheet,
                 },
             ))
         }

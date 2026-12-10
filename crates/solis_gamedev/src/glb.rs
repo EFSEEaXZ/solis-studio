@@ -9,7 +9,7 @@ use glam::{Mat3, Quat, Vec3};
 use serde_json::{json, Map, Value};
 use solis_core::graph::{SceneGraph, Transform};
 use solis_core::scene::{Camera, Material, MaterialKind, Mesh, Texture};
-use solis_rig::SkinWeights;
+use solis_rig::{MorphSet, SkinWeights};
 
 pub use crate::glb_anim::export_animated_glb;
 
@@ -173,6 +173,16 @@ impl GlbBuilder {
         material: usize,
         skin: Option<&SkinWeights>,
     ) -> Result<Value, String> {
+        self.mesh_with_morphs(m, material, skin, None)
+    }
+
+    pub(crate) fn mesh_with_morphs(
+        &mut self,
+        m: &Mesh,
+        material: usize,
+        skin: Option<&SkinWeights>,
+        morphs: Option<&MorphSet>,
+    ) -> Result<Value, String> {
         if m.positions.is_empty() || m.indices.is_empty() {
             return Err(format!("mesh '{}' is empty", m.name));
         }
@@ -222,15 +232,40 @@ impl GlbBuilder {
             );
         }
         let ind = self.indices(&m.indices);
-        Ok(json!({
-            "name": m.name,
-            "primitives": [{
-                "attributes": attrs,
-                "indices": ind,
-                "material": material,
-                "mode": 4,
-            }]
-        }))
+        let mut prim = json!({
+            "attributes": attrs,
+            "indices": ind,
+            "material": material,
+            "mode": 4,
+        });
+
+        let mut mesh_obj = Map::new();
+        mesh_obj.insert("name".to_owned(), json!(m.name));
+
+        if let Some(ms) = morphs.filter(|ms| !ms.targets.is_empty()) {
+            ms.validate(m.positions.len())?;
+            let mut targets_json = Vec::with_capacity(ms.targets.len());
+            let mut target_names = Vec::with_capacity(ms.targets.len());
+            let mut weights_out = Vec::with_capacity(ms.targets.len());
+
+            for (ti, t) in ms.targets.iter().enumerate() {
+                let p_acc = self.floats(&flat3(&t.position_deltas), 3, "VEC3", true);
+                let n_acc = self.floats(&flat3(&t.normal_deltas), 3, "VEC3", false);
+                targets_json.push(json!({
+                    "POSITION": p_acc,
+                    "NORMAL": n_acc,
+                }));
+                target_names.push(t.name.clone());
+                let w = ms.weights.get(ti).copied().unwrap_or(0.0);
+                weights_out.push(if w.is_finite() { w } else { 0.0 });
+            }
+            prim["targets"] = json!(targets_json);
+            mesh_obj.insert("weights".to_owned(), json!(weights_out));
+            mesh_obj.insert("extras".to_owned(), json!({ "targetNames": target_names }));
+        }
+
+        mesh_obj.insert("primitives".to_owned(), json!([prim]));
+        Ok(Value::Object(mesh_obj))
     }
 
     pub(crate) fn material(

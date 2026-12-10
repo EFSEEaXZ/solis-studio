@@ -221,8 +221,13 @@ pub fn apply_foot_locking_to_clip(
     let mut poses = Vec::with_capacity(n + 1);
     for k in 0..=n {
         let t = (k as f32 / n as f32) * clip.duration;
+        let sample_t = if k == n && clip.looping && clip.duration > 1e-4 {
+            clip.duration - 1e-5
+        } else {
+            t
+        };
         times.push(t);
-        poses.push(clip.sample(skel, t));
+        poses.push(clip.sample(skel, sample_t));
     }
 
     let mut locked_frames = 0usize;

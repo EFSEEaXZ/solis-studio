@@ -24,6 +24,7 @@ mod live_cloth;
 mod live_fluid;
 mod live_gamedev;
 mod live_hair;
+mod live_morph;
 mod live_physics;
 mod live_prefab;
 mod live_rig;
@@ -32,6 +33,9 @@ mod live_smart_tex;
 mod live_world;
 mod mcp;
 mod mcp_live;
+mod morph_cmd;
+mod morph_mesh;
+mod morph_panel;
 mod orbit;
 mod outliner;
 mod physics_build;
@@ -95,6 +99,7 @@ fn run() -> Result<()> {
         cli::Command::RigAsset(opts, r) => rig_cmd::run(&opts, &r),
         cli::Command::PrefabAsset(opts, p) => prefab_cmd::run(&opts, &p),
         cli::Command::WorldAsset(opts, w) => world_cmd::run(&opts, &w),
+        cli::Command::MorphRetarget(opts, m) => morph_cmd::run(&opts, &m),
     }
 }
 

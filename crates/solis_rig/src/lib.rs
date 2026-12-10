@@ -7,7 +7,10 @@ pub mod deform;
 pub mod foot_lock;
 pub mod game_clips;
 mod game_clips_extra;
+pub mod gltf_import;
 pub mod ik;
+pub mod morph;
+pub mod retarget;
 pub mod skeleton;
 mod skeleton_fit;
 pub mod skin;
@@ -17,13 +20,23 @@ pub use anim::{
     AnimChannel, AnimationClip, ChannelTarget, ChannelValues, Interpolation, StarterClip,
 };
 pub use anim_clips::{generate_clip, generate_starter_clips};
-pub use deform::{skin_mesh, skin_to_deform_verts, Pose, SkinMode};
+pub use deform::{
+    skin_mesh, skin_mesh_with_morphs, skin_to_deform_verts, skin_to_deform_verts_with_morphs, Pose,
+    SkinMode,
+};
 pub use foot_lock::{
     apply_foot_locking_to_clip, clamp_pose_to_ground, FootLockConfig, FootLockStats,
 };
 pub use game_clips::{generate_game_clip, generate_game_pack, GameClip};
+pub use gltf_import::{import_glb_animations, import_glb_animations_slice, ImportedGlbRig};
 pub use ik::{
     solve_fabrik, solve_two_bone_ik, FabrikParams, IkResult, JointConstraint, TwoBoneIkParams,
+};
+pub use morph::{
+    generate_facial_blendshapes, EmotionPreset, MorphSet, MorphTarget, FACIAL_TARGET_NAMES,
+};
+pub use retarget::{
+    map_skeleton_bones, normalize_bone_name, retarget_clip, RetargetConfig, RetargetStats,
 };
 pub use skeleton::{BoneSegment, Joint, RigPreset, Skeleton};
 pub use skin::{auto_skin, bone_color, SkinConfig, SkinStats, SkinWeights};

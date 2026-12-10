@@ -175,6 +175,7 @@ pub fn panel(
                     crate::gamedev_panel::gamedev_section(ui, ed, cr.aspect);
                     crate::smart_tex_panel::smart_tex_section(ui, ed);
                     crate::rig_panel::rig_section(ui, ed, cr.aspect);
+                    crate::morph_panel::morph_section(ui, ed, cr.aspect);
                     crate::world_panel::world_section(ui, ed, cr.aspect);
                     create_panel::export_section(ui, ed, cr);
                     settings_sections(ui, width, s, st, ed, &mut act);
