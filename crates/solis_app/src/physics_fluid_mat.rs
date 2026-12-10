@@ -24,7 +24,7 @@ pub fn render_material(k: FluidKind) -> Material {
             m.transmission = 1.0;
             m.ior = if water { 1.333 } else { 1.5 };
             m.absorption = if water {
-                Vec3::new(0.9, 0.25, 0.08)
+                Vec3::new(0.38, 0.08, 0.02)
             } else {
                 Vec3::new(3.0, 9.0, 40.0)
             };

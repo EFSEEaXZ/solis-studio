@@ -123,8 +123,8 @@ impl Default for FluidConfig {
             max_dt: 2.0e-3,
             cfl: 0.4,
             water: FluidMaterial {
-                bulk: 60.0,
-                viscosity: 1.0e-2,
+                bulk: 80.0,
+                viscosity: 4.0e-4,
             },
             viscous: FluidMaterial {
                 bulk: 60.0,

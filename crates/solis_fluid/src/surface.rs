@@ -29,15 +29,18 @@ pub struct SurfaceSettings {
 }
 
 impl SurfaceSettings {
-    /// Surface grid at the simulation resolution of `cfg` (nodes on the MPM grid).
+    /// Surface grid finer than the MPM simulation grid for crisp splashes and thin water sheets.
     pub fn for_config(cfg: &crate::FluidConfig) -> Self {
+        let scale = 0.75f32;
         Self {
             origin: cfg.origin,
-            h: cfg.dx,
-            dims: cfg.dims.map(|d| d as usize),
+            h: cfg.dx * scale,
+            dims: cfg
+                .dims
+                .map(|d| ((d as f32 / scale).ceil() as usize).max(4)),
             spacing: cfg.dx * 0.5,
-            radius_cells: 2.0,
-            iso: 0.4,
+            radius_cells: 1.85,
+            iso: 0.42,
         }
     }
 

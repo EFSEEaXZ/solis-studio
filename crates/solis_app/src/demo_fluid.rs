@@ -55,14 +55,14 @@ fn emitter(name: &str, radiance: f32) -> Material {
 
 pub fn scene() -> Scene {
     let materials = vec![
-        Material::principled("Floor", Vec3::new(0.2, 0.2, 0.21), 0.0, 0.5),
-        Material::principled("Stone", Vec3::new(0.3, 0.29, 0.27), 0.0, 0.35),
-        Material::principled("Ceramic", Vec3::new(0.8, 0.52, 0.36), 0.0, 0.3),
+        Material::principled("Floor", Vec3::new(0.56, 0.57, 0.59), 0.0, 0.42),
+        Material::principled("Stone", Vec3::new(0.28, 0.29, 0.30), 0.0, 0.32),
+        Material::principled("Ceramic", Vec3::new(0.82, 0.52, 0.36), 0.0, 0.28),
         render_material(FluidKind::Water),
-        emitter("StudioLight.Key", 10.0),
-        emitter("StudioLight.Rim", 14.0),
-        emitter("StudioLight.Top", 2.5),
-        Material::principled("Backdrop", Vec3::new(0.1, 0.1, 0.11), 0.0, 0.8),
+        emitter("StudioLight.Key", 12.0),
+        emitter("StudioLight.Rim", 16.0),
+        emitter("StudioLight.Top", 4.5),
+        Material::principled("Backdrop", Vec3::new(0.38, 0.41, 0.46), 0.0, 0.75),
     ];
     let f = 6.0;
     let floor = [
@@ -108,7 +108,7 @@ pub fn scene() -> Scene {
             up: Vec3::Y,
             vfov_deg: 34.0,
         },
-        environment: Vec3::splat(0.05),
+        environment: Vec3::new(0.26, 0.32, 0.40),
         textures: Vec::new(),
     }
 }

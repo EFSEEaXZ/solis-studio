@@ -47,7 +47,7 @@ fn water_dam_break_settles() {
     let s = cfg.dx as f64 * 0.5;
     let volume = n * s * s * s;
     let mut ke = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..10 {
         run(&mut sim, &d, &q, 0.25);
         ke.push(kinetic(&sim.readback_particles(&d, &q).unwrap()));
     }
@@ -71,7 +71,10 @@ fn water_dam_break_settles() {
     println!("KE per 0.25 s: {ke:?}");
     println!("expected level {expected:.4}, mean-based level {level:.4}, p98 height {p98:.4}");
     let peak = ke.iter().cloned().fold(0.0, f64::max);
-    assert!(ke[7] < 0.2 * peak, "kinetic energy did not decay");
+    assert!(
+        *ke.last().unwrap() < 0.2 * peak,
+        "kinetic energy did not decay"
+    );
     assert!((level - expected).abs() < 0.15 * expected, "rest level off");
     // The tank still sloshes at 2 s (|v|rms ~0.2 m/s), so the wave crest is looser.
     assert!((p98 - expected).abs() < 0.6 * expected, "max height off");
