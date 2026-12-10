@@ -312,6 +312,7 @@ pub fn editor_tool(ed: &mut Editor, tool: &str, args: &Value, at: Vec3) -> Optio
                 .or_else(|| crate::live_smart_tex::smart_tex_tool(ed, tool, args))
                 .or_else(|| crate::live_rig::rig_tool(ed, tool, args))
                 .or_else(|| crate::live_prefab::prefab_tool(ed, tool, args))
+                .or_else(|| crate::live_world::world_tool(ed, tool, args))
         }
     })
 }

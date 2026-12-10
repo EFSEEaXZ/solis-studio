@@ -175,6 +175,7 @@ pub fn panel(
                     crate::gamedev_panel::gamedev_section(ui, ed, cr.aspect);
                     crate::smart_tex_panel::smart_tex_section(ui, ed);
                     crate::rig_panel::rig_section(ui, ed, cr.aspect);
+                    crate::world_panel::world_section(ui, ed, cr.aspect);
                     create_panel::export_section(ui, ed, cr);
                     settings_sections(ui, width, s, st, ed, &mut act);
                 });
@@ -226,7 +227,7 @@ fn settings_sections(
             .step_by(0.1)
             .text("EV"),
     );
-    header(ui, "WORLD");
+    header(ui, "ENVIRONMENT");
     let hdri = st.hdri.as_deref().unwrap_or("none (scene background)");
     ui.label(RichText::new(hdri).monospace().small());
     ui.add_enabled_ui(st.hdri.is_some(), |ui| {

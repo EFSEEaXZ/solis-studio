@@ -1897,6 +1897,7 @@ dependencies = [
  "solis_phys",
  "solis_rig",
  "solis_sculpt",
+ "solis_world",
  "wgpu",
  "winit",
 ]
@@ -1943,6 +1944,7 @@ dependencies = [
  "solis_phys",
  "solis_rig",
  "solis_sculpt",
+ "solis_world",
  "wgpu",
 ]
 
@@ -2001,6 +2003,19 @@ dependencies = [
  "glam",
  "solis_core",
  "solis_model",
+]
+
+[[package]]
+name = "solis_world"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "glam",
+ "image",
+ "serde",
+ "serde_json",
+ "solis_core",
+ "solis_phys",
 ]
 
 [[package]]

@@ -19,6 +19,7 @@ USAGE:
   solis texture-asset [--scene sculpt] -o out.glb  decimate + UV + GPU bake + Smart PBR + .glb
   solis rig-asset [--scene rig] -o anim.glb        auto-rig + bone-heat skin + starter clips + animated .glb
   solis prefab-asset [--scene rig] -o prefab.glb   full game prefab (Smart PBR + IK pack + sockets + -colonly)
+  solis world-asset -o world.glb                   procedural terrain + erosion + biome PBR + blockout + scatter .glb
   solis sequence shot.json -o DIR              animated shot (camera path, physics, slow motion) to PNG frames
   solis diff ours.png reference.png -o diff.png [--compare side.png] [--stats diff.json] [--gain 4]
   solis mcp [--live]                           MCP server on stdio (render, scene_info, diff;
@@ -158,6 +159,7 @@ pub enum Command {
     TextureAsset(RenderOpts, crate::texture_cmd::TextureAssetOpts),
     RigAsset(RenderOpts, crate::rig_cmd::RigAssetOpts),
     PrefabAsset(RenderOpts, crate::prefab_cmd::PrefabAssetOpts),
+    WorldAsset(RenderOpts, crate::world_cmd::WorldAssetOpts),
     /// Shot file and output directory of `solis sequence`.
     Sequence(PathBuf, PathBuf),
     Diff(DiffOpts),
@@ -221,6 +223,14 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
     let mut max_verts = 32usize;
     let mut foot_lock = true;
     let mut ground_y = 0.0f32;
+    let mut terrain_res = 192usize;
+    let mut terrain_size = 64.0f32;
+    let mut height_scale = 16.0f32;
+    let mut tex_res = 512u32;
+    let mut droplets = 60_000usize;
+    let mut thermal_iters = 30usize;
+    let mut blockout_raw: Option<String> = None;
+    let mut preview: Option<PathBuf> = None;
     let mut positional: Vec<String> = Vec::new();
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
@@ -323,6 +333,14 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
             "--foot-lock" => foot_lock = true,
             "--no-foot-lock" => foot_lock = false,
             "--ground-y" => ground_y = num("--ground-y", &value("--ground-y")?)?,
+            "--terrain-res" => terrain_res = num("--terrain-res", &value("--terrain-res")?)?,
+            "--terrain-size" => terrain_size = num("--terrain-size", &value("--terrain-size")?)?,
+            "--height-scale" => height_scale = num("--height-scale", &value("--height-scale")?)?,
+            "--tex-res" => tex_res = num("--tex-res", &value("--tex-res")?)?,
+            "--droplets" => droplets = num("--droplets", &value("--droplets")?)?,
+            "--thermal" => thermal_iters = num("--thermal", &value("--thermal")?)?,
+            "--blockout" => blockout_raw = Some(value("--blockout")?),
+            "--preview" => preview = Some(PathBuf::from(value("--preview")?)),
             s if s.starts_with('-') => bail!("unknown option '{s}'\n\n{USAGE}"),
             s => positional.push(s.to_owned()),
         }
@@ -436,6 +454,42 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
                     output: out,
                     contact_sheet,
                     collider_preview,
+                },
+            ))
+        }
+        Some("world-asset") => {
+            let out = output.context("world-asset needs -o world.glb")?;
+            let biome = match preset_raw.as_deref() {
+                Some(v) => solis_world::BiomePreset::parse(v).with_context(|| {
+                    format!(
+                        "unknown biome preset '{v}' (alpine|canyon|highland|volcanic|archipelago)"
+                    )
+                })?,
+                None => solis_world::BiomePreset::Alpine,
+            };
+            let blockout = match blockout_raw.as_deref() {
+                Some(v) => solis_world::BlockoutPreset::parse(v).with_context(|| {
+                    format!("unknown blockout preset '{v}' (arena|dungeon|ruins)")
+                })?,
+                None => solis_world::BlockoutPreset::Arena,
+            };
+            Ok(Command::WorldAsset(
+                opts,
+                crate::world_cmd::WorldAssetOpts {
+                    biome,
+                    blockout,
+                    seed: u64::from(seed).max(1),
+                    terrain_res: terrain_res.clamp(16, 512),
+                    terrain_size: terrain_size.max(8.0),
+                    height_scale: height_scale.max(1.0),
+                    tex_res: tex_res.clamp(64, 2048),
+                    droplets,
+                    thermal_iters,
+                    samples: samples.max(1),
+                    output: out,
+                    preview,
+                    maps_sheet,
+                    maps_dir,
                 },
             ))
         }

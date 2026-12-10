@@ -29,6 +29,7 @@ mod live_prefab;
 mod live_rig;
 mod live_sculpt;
 mod live_smart_tex;
+mod live_world;
 mod mcp;
 mod mcp_live;
 mod orbit;
@@ -52,6 +53,8 @@ mod smart_tex_panel;
 mod texture_cmd;
 mod viewer;
 mod viewer_gpu;
+mod world_cmd;
+mod world_panel;
 
 use std::process::ExitCode;
 
@@ -91,6 +94,7 @@ fn run() -> Result<()> {
         cli::Command::TextureAsset(opts, t) => texture_cmd::run(&opts, &t),
         cli::Command::RigAsset(opts, r) => rig_cmd::run(&opts, &r),
         cli::Command::PrefabAsset(opts, p) => prefab_cmd::run(&opts, &p),
+        cli::Command::WorldAsset(opts, w) => world_cmd::run(&opts, &w),
     }
 }
 

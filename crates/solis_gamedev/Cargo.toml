@@ -26,6 +26,7 @@ serde_json.workspace = true
 naga = { version = "24", features = ["wgsl-in"] }
 solis_model.workspace = true
 solis_sculpt.workspace = true
+solis_world.workspace = true
 gltf.workspace = true
 
 [lints]

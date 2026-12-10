@@ -38,6 +38,8 @@ mod rig_sync;
 pub mod sculpt;
 #[path = "editor_smart_tex.rs"]
 pub mod smart_tex;
+#[path = "editor_world.rs"]
+pub mod world;
 
 pub struct Editor {
     pub graph: SceneGraph,
@@ -63,6 +65,8 @@ pub struct Editor {
     pub rig: rig::RigState,
     /// Procedural Smart Materials and GPU PBR texturing.
     pub smart_tex: smart_tex::SmartTexState,
+    /// Procedural world terrain, scatter and modular blockout state.
+    pub world: world::WorldState,
     /// CSG of each mesh made in Studio (aligned with `graph.meshes`).
     mesh_csg: Vec<Option<Csg>>,
     drag: Option<(Drag, EditState)>,
@@ -98,6 +102,7 @@ impl Editor {
             gamedev: Default::default(),
             rig: Default::default(),
             smart_tex: Default::default(),
+            world: Default::default(),
             pick: None,
             drag: None,
             geometry_dirty: false,
