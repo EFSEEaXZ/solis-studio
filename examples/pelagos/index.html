@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Пелагос · Свободное погружение</title>
+<link rel="stylesheet" href="dive.css">
+<body>
+<canvas id="scene" aria-label="Тихоокеанский архипелаг"></canvas>
+<div id="mask"></div>
+<div id="hud">
+  <header>
+    <div id="brand"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="20"/><path d="M2.4 22Q10 15 21 22T41.5 21M4 29Q12 22 21 29T40.2 28M10 36Q16 31 23 36T34 38"/><circle cx="26" cy="12" r="3.3" fill="currentColor" stroke="none"/></svg><div>ПЕЛАГОС<small id="zone">Коралловый риф</small></div></div>
+    <div id="bearing"><div id="scale"></div><b id="direction">000°</b></div>
+    <nav><span id="hour"></span><button id="audio" aria-label="Звук" title="Звук · M"></button><button id="options" aria-label="Настройки" title="Настройки · Esc"></button></nav>
+  </header>
+  <div id="aim"></div><output id="notice"></output>
+  <div id="instrument"><div class="dial"><span id="meters">5,0</span><small>ГЛУБИНА · М</small></div><div class="bio"><b>O₂ &nbsp;∞</b><div class="bar"></div><span id="celsius"></span></div></div>
+  <div id="tools"><button id="chart" title="Навигация · Tab"></button><button id="torch" title="Фонарь · F"></button><button id="scan" title="Сканер · E"></button><button id="photo" title="Снимок · P"></button></div>
+  <div id="motion"><button id="rise" aria-label="Вверх">↑</button><button id="sink" aria-label="Вниз">↓</button></div>
+  <div id="stick"><i></i></div>
+  <div id="guide"><kbd>WASD</kbd> Плыть <kbd>Пробел / C</kbd> Вверх / вниз <kbd>Shift</kbd> Быстрее</div>
+  <aside id="reading" hidden></aside>
+</div>
+<dialog id="tablet"><div class="title"><h2 id="pageTitle"></h2><button id="close" aria-label="Закрыть">×</button></div>
+  <section id="routes" hidden></section>
+  <section id="prefs" hidden>
+    <label>Качество<select id="detail"><option>Экономное</option><option selected>Баланс</option><option>Высокое</option></select></label>
+    <label>Погода<select id="skyMode"><option>Динамическая</option><option>Ясно</option><option>Шторм</option></select></label>
+    <label>Время <output id="mark"></output><input id="day" type="range" min="0" max="23.99" step=".01"></label>
+    <label>Музыка<input id="score" type="range" min="0" max="100" value="24"></label>
+    <label>Звуки океана<input id="sounds" type="range" min="0" max="100" value="70"></label>
+    <p>Мышь — осмотр · Колесо — приближение · WASD — плавание · Shift — ускорение · Пробел / C — вверх / вниз · Tab — карта · F — фонарь · E — сканер · P — снимок · H — скрыть приборы · Esc — освободить мышь.</p>
+    <p>Сутки за 20 минут. Кислород не ограничен. R — возврат на риф.</p>
+  </section>
+</dialog>
+<div id="load">ПЕЛАГОС<small>Погружение…</small></div>
+<script src="ocean.js"></script><script src="fish.js"></script><script src="habitat.js"></script>
+<script src="life.js"></script><script src="effects.js"></script><script src="dive.js"></script>
+</body></html>
