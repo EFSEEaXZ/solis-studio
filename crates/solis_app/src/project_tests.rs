@@ -402,6 +402,32 @@ fn v6_subsystems_round_trip() {
     ex.world_blockout_exclusions
         .insert(1, [-4.0, -4.0, 4.0, 4.0]);
 
+    // 3D PBR PaintCanvas + Render 2.0 state (Physical Sky, Analytic Light, DoF, PostProcess)
+    let mut canvas = solis_gamedev::PaintCanvas::new_uniform(32, [0.4, 0.5, 0.6], 0.25, 0.55);
+    canvas.albedo[0] = 240;
+    canvas.metallic[0] = 220;
+    canvas.height_map[0] = 210;
+    canvas.touched[0] = 255;
+    ex.paint_canvases.insert(0, canvas);
+    let mut r2 = crate::editor::lights::Render2State {
+        dof_enabled: true,
+        dof_fstop: 1.8,
+        dof_focus_dist: 1.75,
+        firefly_clamp: 12.0,
+        ..Default::default()
+    };
+    r2.sky.enabled = true;
+    r2.sky.elevation_deg = 16.0;
+    r2.analytic_lights.push(solis_gpu::AnalyticLight {
+        name: "KeySpot".into(),
+        kind: solis_gpu::AnalyticLightKind::Spot,
+        intensity: 18.0,
+        ..Default::default()
+    });
+    r2.post.bloom_strength = 0.45;
+    r2.post.vignette = 0.3;
+    ex.render2 = Some(r2);
+
     p.extras = ex;
     let json = to_json(&p, &file).unwrap();
     assert!(json.contains("\"v6\""));
@@ -420,5 +446,7 @@ fn v6_subsystems_round_trip() {
         back.extras.world_blockout_exclusions,
         p.extras.world_blockout_exclusions
     );
+    assert_eq!(back.extras.paint_canvases, p.extras.paint_canvases);
+    assert_eq!(back.extras.render2, p.extras.render2);
     let _ = std::fs::remove_dir_all(&dir);
 }

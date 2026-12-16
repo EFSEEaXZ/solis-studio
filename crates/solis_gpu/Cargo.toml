@@ -4,6 +4,8 @@ description = "wgpu + WGSL compute path tracer for Solis Studio"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
+repository.workspace = true
 
 # No doc examples here (the API needs a GPU device). CI saw an intermittent
 # "doctest failed, to rerun pass `-p solis_gpu --doc`" from rustdoc linking the empty
@@ -19,6 +21,7 @@ bytemuck.workspace = true
 pollster.workspace = true
 anyhow.workspace = true
 glam.workspace = true
+serde.workspace = true
 
 [lints]
 workspace = true

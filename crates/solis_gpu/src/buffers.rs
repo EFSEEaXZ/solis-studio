@@ -66,7 +66,7 @@ pub fn pack_env(env: Option<&EnvMap>) -> (Vec<f32>, EnvLayout) {
     (data, layout)
 }
 
-/// All buffers bound by the trace kernel, in binding order 0..=12.
+/// All buffers bound by the trace kernel, in binding order 0..=13.
 pub struct TraceBindings<'a> {
     pub params: &'a wgpu::Buffer,
     /// triangles, nodes, materials, lights, attrs, tex_infos, texels, tables
@@ -75,6 +75,7 @@ pub struct TraceBindings<'a> {
     pub counter: &'a wgpu::Buffer,
     pub env: &'a wgpu::Buffer,
     pub gbuf: &'a wgpu::Buffer,
+    pub extra_lights: &'a wgpu::Buffer,
 }
 
 pub fn make_bind_group(
@@ -85,8 +86,20 @@ pub fn make_bind_group(
     let layout = pipeline.get_bind_group_layout(0);
     let [tris, nodes, mats, lights, attrs, infos, texels, tables] = b.scene;
     let buffers = [
-        b.params, tris, nodes, mats, lights, b.accum, b.counter, attrs, infos, texels, tables,
-        b.env, b.gbuf,
+        b.params,
+        tris,
+        nodes,
+        mats,
+        lights,
+        b.accum,
+        b.counter,
+        attrs,
+        infos,
+        texels,
+        tables,
+        b.env,
+        b.gbuf,
+        b.extra_lights,
     ];
     let entries: Vec<wgpu::BindGroupEntry> = buffers
         .iter()

@@ -4,6 +4,8 @@ description = "GPU MLS-MPM fluid / sand simulator (WGSL compute) for Solis Studi
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
+repository.workspace = true
 
 [lib]
 doctest = false

@@ -137,24 +137,27 @@ pub fn sculpt_tool(ed: &mut Editor, tool: &str, args: &Value) -> Option<Result<V
     })
 }
 
-fn tool(name: &str, description: &str, required: &[&str], props: Value) -> Value {
-    json!({"name": name, "description": description,
-        "inputSchema": {"type": "object", "required": required, "properties": props}})
-}
-
 /// Schemas of the live sculpt tools.
 pub fn sculpt_schemas(node: &Value) -> Vec<Value> {
+    use crate::mcp::obj_schema;
     let v3 = json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3});
     vec![
-        tool("sculpt_convert", "Convert a node (primitive / boolean: exact CSG; any closed mesh: narrow-band mesh SDF) into a sparse voxel sculpt on a new mesh slot. One undo step. voxel_size in local units (default: largest extent / 128).", &["node"], json!({
-            "node": node, "voxel_size": {"type": "number"}})),
-        tool("sculpt_stroke", "One sculpt stroke (one sculpt undo step) through world-space points, dabs every radius/4. brush: draw | carve | clay_strips | smooth | inflate | grab | crease | flatten; invert = Ctrl (subtract); symmetry mirrors about the node's local origin. Enters sculpt mode on the node.", &["node", "points"], json!({
-            "node": node, "brush": {"type": "string"}, "points": {"type": "array", "items": v3},
-            "radius": {"type": "number", "description": "world units"}, "strength": {"type": "number", "default": 0.5},
-            "falloff": {"type": "string", "enum": ["smooth", "sphere", "sharp"]}, "invert": {"type": "boolean"},
-            "symmetry": {"type": ["array", "string"], "description": "[x, y, z] booleans or e.g. \"x\""}})),
-        tool("sculpt_remesh", "Resample a sculpt at a new voxel size (clears its stroke history).", &["node", "voxel_size"], json!({
-            "node": node, "voxel_size": {"type": "number"}})),
+        json!({"name": "sculpt_convert",
+            "description": "Convert a node (primitive / boolean: exact CSG; any closed mesh: narrow-band mesh SDF) into a sparse voxel sculpt on a new mesh slot. One undo step. voxel_size in local units (default: largest extent / 128).",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({"node": node, "voxel_size": {"type": "number"}}))}),
+        json!({"name": "sculpt_stroke",
+            "description": "One sculpt stroke (one sculpt undo step) through world-space points, dabs every radius/4. brush: draw | carve | clay_strips | smooth | inflate | grab | crease | flatten; invert = Ctrl (subtract); symmetry mirrors about the node's local origin. Enters sculpt mode on the node.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "points"], json!({
+                "node": node, "brush": {"type": "string"}, "points": {"type": "array", "items": v3},
+                "radius": {"type": "number", "description": "world units"}, "strength": {"type": "number", "default": 0.5},
+                "falloff": {"type": "string", "enum": ["smooth", "sphere", "sharp"]}, "invert": {"type": "boolean"},
+                "symmetry": {"type": ["array", "string"], "description": "[x, y, z] booleans or e.g. \"x\""}}))}),
+        json!({"name": "sculpt_remesh",
+            "description": "Resample a sculpt at a new voxel size (clears its stroke history).",
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "voxel_size"], json!({"node": node, "voxel_size": {"type": "number"}}))}),
     ]
 }
 

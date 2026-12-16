@@ -25,6 +25,110 @@ fn mis_power(a: f32, b: f32) -> f32 {
     return 1.0 / (1.0 + r * r);
 }
 
+fn concentric_disk(u: vec2<f32>) -> vec2<f32> {
+    let o = u * 2.0 - vec2<f32>(1.0);
+    if o.x == 0.0 && o.y == 0.0 { return vec2<f32>(0.0); }
+    var r: f32;
+    var theta: f32;
+    if abs(o.x) > abs(o.y) {
+        r = o.x;
+        theta = (PI * 0.25) * (o.y / o.x);
+    } else {
+        r = o.y;
+        theta = (PI * 0.5) - (PI * 0.25) * (o.x / o.y);
+    }
+    return r * vec2<f32>(cos(theta), sin(theta));
+}
+
+fn clamp_radiance(c: vec3<f32>, limit: f32) -> vec3<f32> {
+    if limit <= 0.0 { return c; }
+    let peak = max(c.x, max(c.y, c.z));
+    if peak > limit { return c * (limit / peak); }
+    return c;
+}
+
+fn hash_u2(u: vec2<f32>, salt: u32) -> vec2<f32> {
+    let hx = pcg(bitcast<u32>(u.x) ^ (salt * 0x9E3779B9u + 0x243F6A88u));
+    let hy = pcg(bitcast<u32>(u.y) ^ (salt * 0x85EBCA6Bu + 0xB7E15162u));
+    return vec2<f32>(f32(hx >> 8u), f32(hy >> 8u)) * (1.0 / 16777216.0);
+}
+
+// Direct NEE for the Physical Sky solar disk (uniform cone sampling with MIS).
+fn direct_sun(p: vec3<f32>, ng: vec3<f32>, nd: vec3<f32>, n: vec3<f32>, wo: vec3<f32>, pb: Pbr, u: vec2<f32>) -> vec3<f32> {
+    if (params.sky_flags & 1u) == 0u || params.env_w != 0u { return vec3<f32>(0.0); }
+    if all(params.sun_radiance <= vec3<f32>(0.0)) { return vec3<f32>(0.0); }
+    let sun = normalize(params.sun_dir);
+    let cos_h = params.sun_cos_half;
+    let cos_t = mix(cos_h, 1.0, u.x);
+    let sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
+    let phi = 2.0 * PI * u.y;
+    let basis = onb(sun);
+    let wi = normalize(basis * vec3<f32>(sin_t * cos(phi), sin_t * sin(phi), cos_t));
+    if dot(ng, wi) <= 0.0 { return vec3<f32>(0.0); }
+    let ev = pbr_eval(pb, nd, n, wo, wi);
+    if ev.w <= 0.0 { return vec3<f32>(0.0); }
+    let sh = trace(offset_ray(p, ng), wi, FAR, true);
+    if sh.tri != NO_HIT { return vec3<f32>(0.0); }
+    let solid_angle = max(2.0 * PI * (1.0 - cos_h), 1e-7);
+    let pdf_sun = 1.0 / solid_angle;
+    return params.sun_radiance * ev.rgb * (mis_power(pdf_sun, ev.w) * solid_angle);
+}
+
+// Direct NEE for up to 8 analytic Point, Spot, and Directional lights with soft shadows.
+fn direct_analytic_lights(p: vec3<f32>, ng: vec3<f32>, nd: vec3<f32>, n: vec3<f32>, wo: vec3<f32>, pb: Pbr, u: vec2<f32>) -> vec3<f32> {
+    let n_lights = min(extra_lights.count, 8u);
+    if n_lights == 0u { return vec3<f32>(0.0); }
+    var acc = vec3<f32>(0.0);
+    for (var i = 0u; i < n_lights; i++) {
+        let lt = extra_lights.lights[i];
+        let kind = u32(lt.pos_kind.w + 0.5);
+        let ui = hash_u2(u, i + 1u);
+        if kind == 2u {
+            // Directional light with optional angular softness (`dir_radius.w = tan(half_angle)`).
+            let base_wi = normalize(-lt.dir_radius.xyz);
+            var wi = base_wi;
+            if lt.dir_radius.w > 1e-5 {
+                let disk = concentric_disk(ui) * lt.dir_radius.w;
+                let basis = onb(base_wi);
+                wi = normalize(base_wi + basis[0] * disk.x + basis[1] * disk.y);
+            }
+            if dot(ng, wi) <= 0.0 { continue; }
+            let ev = pbr_eval(pb, nd, n, wo, wi);
+            if ev.w <= 0.0 { continue; }
+            let sh = trace(offset_ray(p, ng), wi, FAR, true);
+            if sh.tri != NO_HIT { continue; }
+            acc += lt.color_intensity.rgb * ev.rgb;
+        } else {
+            // Point (0) or Spot (1) light with optional sphere soft-shadow jitter.
+            var lpos = lt.pos_kind.xyz;
+            if lt.dir_radius.w > 1e-5 {
+                let z = 1.0 - 2.0 * ui.x;
+                let rr = sqrt(max(1.0 - z * z, 0.0));
+                let phi = 2.0 * PI * ui.y;
+                lpos += vec3<f32>(rr * cos(phi), rr * sin(phi), z) * lt.dir_radius.w;
+            }
+            let d = lpos - p;
+            let dist2 = max(dot(d, d), 1e-5);
+            let dist = sqrt(dist2);
+            let wi = d / dist;
+            if dot(ng, wi) <= 0.0 { continue; }
+            var atten = 1.0 / dist2;
+            if kind == 1u {
+                let cos_theta = dot(-wi, normalize(lt.dir_radius.xyz));
+                let cone_w = smoothstep(lt.cone.y, max(lt.cone.x, lt.cone.y + 1e-4), cos_theta);
+                if cone_w <= 0.0 { continue; }
+                atten *= cone_w;
+            }
+            let ev = pbr_eval(pb, nd, n, wo, wi);
+            if ev.w <= 0.0 { continue; }
+            let sh = trace(offset_ray(p, ng), wi, dist * (1.0 - 1e-3), true);
+            if sh.tri != NO_HIT { continue; }
+            acc += lt.color_intensity.rgb * (ev.rgb * atten);
+        }
+    }
+    return acc;
+}
+
 fn offset_ray(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let s = max(1.0, max(abs(p.x), max(abs(p.y), abs(p.z))));
     return p + n * (2e-4 * s);
@@ -198,6 +302,12 @@ fn radiance(px: vec2<u32>) -> vec3<f32> {
         rd = normalize(params.cam_fwd
             + params.cam_right * (sx * params.tan_half_fov * params.aspect)
             + params.cam_up * (sy * params.tan_half_fov));
+        if params.dof_aperture > 1e-6 && params.dof_focus_dist > 1e-3 {
+            let lens = concentric_disk(cam.zw) * params.dof_aperture;
+            let focus_pt = ro + rd * (params.dof_focus_dist / max(dot(rd, params.cam_fwd), 1e-4));
+            ro = ro + params.cam_right * lens.x + params.cam_up * lens.y;
+            rd = normalize(focus_pt - ro);
+        }
     }
     if view_mode != 0u {
         let h = trace(ro, rd, FAR, false);
@@ -221,11 +331,28 @@ fn radiance(px: vec2<u32>) -> vec3<f32> {
     for (var depth = 0u; depth <= params.max_depth; depth++) {
         let h = trace(ro, rd, FAR, false);
         if h.tri == NO_HIT {
-            var wgt = 1.0;
-            if !specular && params.env_prob > 0.0 {
-                wgt = mis_power(prev_pdf, params.env_prob * env_pdf(rd));
+            var contrib: vec3<f32>;
+            if params.env_w == 0u && (params.sky_flags & 1u) != 0u {
+                let dir = normalize(rd);
+                var sky_c = physical_sky_atm(dir) * params.env_strength;
+                if dot(dir, normalize(params.sun_dir)) >= params.sun_cos_half {
+                    var sun_w = 1.0;
+                    if !specular {
+                        let pdf_sun = 1.0 / max(2.0 * PI * (1.0 - params.sun_cos_half), 1e-7);
+                        sun_w = mis_power(prev_pdf, pdf_sun);
+                    }
+                    sky_c += params.sun_radiance * sun_w;
+                }
+                contrib = thr * sky_c;
+            } else {
+                var wgt = 1.0;
+                if !specular && params.env_prob > 0.0 {
+                    wgt = mis_power(prev_pdf, params.env_prob * env_pdf(rd));
+                }
+                contrib = thr * env_eval(rd) * wgt;
             }
-            l += thr * env_eval(rd) * wgt;
+            if depth > 0u { contrib = clamp_radiance(contrib, params.firefly_clamp); }
+            l += contrib;
             gbuffer_write(vec3<f32>(1.0), -rd);
             break;
         }
@@ -244,7 +371,9 @@ fn radiance(px: vec2<u32>) -> vec3<f32> {
                 let pdf_l = h.t * h.t / (cos_l * params.light_total_area) * (1.0 - params.env_prob);
                 wgt = mis_power(prev_pdf, pdf_l);
             }
-            l += thr * m.emission * wgt;
+            var em_c = thr * m.emission * wgt;
+            if depth > 0u { em_c = clamp_radiance(em_c, params.firefly_clamp); }
+            l += em_c;
         }
         if depth == params.max_depth { break; }
         let ub = sample4(1u + 2u * depth);
@@ -301,7 +430,12 @@ fn radiance(px: vec2<u32>) -> vec3<f32> {
             // Unconditional NEE for non-glass lobes so MIS against pbr_eval's unconditional
             // PDF sums to 1 even on partially transmissive materials (0 < p_glass < 1).
             if pb.p_metal + pb.p_spec + pb.p_diff > 0.0 {
-                l += thr * direct_light(sf.p, ng, nd, n, wo, pb, ul.xyz);
+                var dl = direct_light(sf.p, ng, nd, n, wo, pb, ul.xyz)
+                    + direct_sun(sf.p, ng, nd, n, wo, pb, hash_u2(ul.yz, 97u))
+                    + direct_analytic_lights(sf.p, ng, nd, n, wo, pb, ul.yz);
+                var dc = thr * dl;
+                if depth > 0u { dc = clamp_radiance(dc, params.firefly_clamp); }
+                l += dc;
             }
             if ub.x < pb.p_glass {
                 let sc = glass_sample(pb, n, wo, sf.front, vec3<f32>(ub.y, ub.z, ul.w));

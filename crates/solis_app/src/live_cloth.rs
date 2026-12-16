@@ -162,12 +162,8 @@ pub fn cloth_tool(ed: &mut Editor, tool: &str, args: &Value) -> Option<Result<Va
     })
 }
 
-fn tool(name: &str, description: &str, props: Value) -> Value {
-    json!({"name": name, "description": description,
-        "inputSchema": {"type": "object", "required": [], "properties": props}})
-}
-
 pub fn cloth_schemas(node: &Value) -> Vec<Value> {
+    use crate::mcp::obj_schema;
     let common = |mut v: Value| {
         if let Some(o) = v.as_object_mut() {
             o.insert("node".into(), node.clone());
@@ -192,10 +188,15 @@ pub fn cloth_schemas(node: &Value) -> Vec<Value> {
         v
     };
     vec![
-        tool("add_cloth", "Make `node` an XPBD cloth, or (without node) add a new square grid cloth of `size` m with `res` x `res` vertices at `position` (centre, lying flat). pinned: none | corners | top_corners | top_edge. stiffness 0..1 (bending), mass kg (0 = 0.3 kg/m^2), thickness m. One undo step; simulate with play_physics / step_physics.", common(json!({
-            "size": {"type": "number", "default": 1.0}, "res": {"type": "integer", "default": 48},
-            "pinned": {"type": "string", "enum": ["none", "corners", "top_corners", "top_edge"]}}))),
-        tool("add_soft_body", "Make `node` (a closed mesh) a pressure soft body, or (without node) add a new soft ball of `radius` m at `position`. pressure = target volume / rest volume. One undo step.", common(json!({
-            "radius": {"type": "number", "default": 0.12}}))),
+        json!({"name": "add_cloth",
+            "description": "Make `node` an XPBD cloth, or (without node) add a new square grid cloth of `size` m with `res` x `res` vertices at `position` (centre, lying flat). pinned: none | corners | top_corners | top_edge. stiffness 0..1 (bending), mass kg (0 = 0.3 kg/m^2), thickness m. One undo step; simulate with play_physics / step_physics.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&[], common(json!({
+                "size": {"type": "number", "default": 1.0}, "res": {"type": "integer", "default": 48},
+                "pinned": {"type": "string", "enum": ["none", "corners", "top_corners", "top_edge"]}})))}),
+        json!({"name": "add_soft_body",
+            "description": "Make `node` (a closed mesh) a pressure soft body, or (without node) add a new soft ball of `radius` m at `position`. pressure = target volume / rest volume. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&[], common(json!({"radius": {"type": "number", "default": 0.12}})))}),
     ]
 }

@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use solis_core::envmap::EnvMap;
-use solis_core::tonemap::{resolve_rgba8, ToneMap};
-use solis_gpu::{read_vec4, Denoiser, PathTracer, SamplerKind};
+use solis_core::tonemap::ToneMap;
+use solis_gpu::{read_vec4, tonemap_rgba8_post, Denoiser, PathTracer, SamplerKind};
 
 use super::State;
 use crate::cli::RenderOpts;
@@ -317,6 +317,7 @@ impl State {
         self.tracer = tracer;
         self.display
             .set_tonemap(self.settings.exposure, self.settings.tonemap);
+        self.display.set_post(self.editor.render2.post);
         self.applied = self.settings.clone();
         self.stats.triangles = self.tracer.stats().triangles;
         self.rebind_display()
@@ -376,7 +377,14 @@ impl State {
     pub(super) fn save_png(&mut self) -> Result<()> {
         let (w, h) = self.tracer.size();
         let data = read_vec4(&self.gpu.ctx, self.source())?;
-        let rgba = resolve_rgba8(&data, self.settings.exposure, self.settings.tonemap);
+        let rgba = tonemap_rgba8_post(
+            &data,
+            w,
+            h,
+            self.settings.exposure,
+            self.settings.tonemap,
+            self.editor.render2.post,
+        );
         let tag = if self.settings.denoise { "_dn" } else { "" };
         let path = PathBuf::from(format!("solis_{}spp{tag}.png", self.tracer.samples()));
         save_rgba(&path, &rgba, w, h)?;

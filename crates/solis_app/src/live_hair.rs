@@ -225,13 +225,9 @@ pub fn hair_tool(ed: &mut Editor, tool: &str, args: &Value) -> Option<Result<Val
     })
 }
 
-fn tool(name: &str, description: &str, required: &[&str], props: Value) -> Value {
-    json!({"name": name, "description": description,
-        "inputSchema": {"type": "object", "required": required, "properties": props}})
-}
-
 /// Schemas of the live hair tools.
 pub fn hair_schemas(node: &Value) -> Vec<Value> {
+    use crate::mcp::obj_schema;
     let v3 = json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3});
     let shading = json!({
         "melanin": {"type": "number", "description": "0 blond .. 1 black"},
@@ -253,13 +249,25 @@ pub fn hair_schemas(node: &Value) -> Vec<Value> {
     let mut shade = shading;
     shade["node"] = node.clone();
     vec![
-        tool("hair_generate", "Grow a hair groom on a mesh node (head: +Y up, face toward +Z): guides rooted in the scalp mask, interpolated children, preset styling, rendered with the Chiang hair BSDF. Regrowing replaces the node's existing groom. One undo step.", &["node"], generate),
-        tool("hair_style", "One grooming stroke through world-space points. brush: comb (drags strands along the stroke) | cut (trims inside the brush) | puff (lifts roots) | smooth | length (grows inside the brush). Mirrored at the emitter's x = 0 unless symmetry_x is false. node: the hair node or its emitter.", &["node", "points"], json!({
-            "node": node, "brush": {"type": "string"}, "points": {"type": "array", "items": v3},
-            "radius": {"type": "number", "description": "world units"}, "strength": {"type": "number", "default": 0.5},
-            "symmetry_x": {"type": "boolean", "default": true}})),
-        tool("hair_shading", "Set the Principled Hair (Chiang, melanin) inputs of a groom's material.", &["node"], shade),
-        tool("hair_undo", "Undo the last hair_style stroke of a groom.", &["node"], json!({"node": node})),
+        json!({"name": "hair_generate",
+            "description": "Grow a hair groom on a mesh node (head: +Y up, face toward +Z): guides rooted in the scalp mask, interpolated children, preset styling, rendered with the Chiang hair BSDF. Regrowing replaces the node's existing groom. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], generate)}),
+        json!({"name": "hair_style",
+            "description": "One grooming stroke through world-space points. brush: comb (drags strands along the stroke) | cut (trims inside the brush) | puff (lifts roots) | smooth | length (grows inside the brush). Mirrored at the emitter's x = 0 unless symmetry_x is false. node: the hair node or its emitter.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "points"], json!({
+                "node": node, "brush": {"type": "string"}, "points": {"type": "array", "items": v3},
+                "radius": {"type": "number", "description": "world units"}, "strength": {"type": "number", "default": 0.5},
+                "symmetry_x": {"type": "boolean", "default": true}}))}),
+        json!({"name": "hair_shading",
+            "description": "Set the Principled Hair (Chiang, melanin) inputs of a groom's material.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], shade)}),
+        json!({"name": "hair_undo",
+            "description": "Undo the last hair_style stroke of a groom.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({"node": node}))}),
     ]
 }
 

@@ -115,6 +115,7 @@ struct State {
     /// `--live-mcp`: requests from the TCP bridge and previews waiting for samples.
     live: Option<std::sync::mpsc::Receiver<crate::live::Request>>,
     previews: Vec<live_bridge::Preview>,
+    turntable: Option<live_bridge::TurntableJob>,
     clock: Instant,
     pixel_samples: f64,
     exit_after: Option<u32>,
@@ -210,6 +211,7 @@ impl State {
             pending_pick: opts.pick.map(Vec2::from),
             live,
             previews: Vec::new(),
+            turntable: None,
             clock: Instant::now(),
             pixel_samples: 0.0,
             exit_after: opts.exit_after,
@@ -327,8 +329,12 @@ impl State {
         let (settings, stats) = (&mut self.settings, &self.stats);
         let (editor, create, files) = (&mut self.editor, &mut self.create, &mut self.files);
         let ortho = self.orbit.ortho;
+        let focal_mm = crate::orbit::vfov_to_focal_mm(self.orbit.vfov_deg);
+        let tt_prog = self.turntable.as_ref().map(|t| (t.current, t.frames));
         let (out, (actions, file_action)) = self.ui.run(&self.gpu.window, |ctx| {
-            let a = inspector::panel(ctx, panel, settings, stats, editor, create, ortho);
+            let a = inspector::panel(
+                ctx, panel, settings, stats, editor, create, ortho, focal_mm, tt_prog,
+            );
             crate::uv_viewer::draw_window(ctx, editor);
             crate::timeline::draw_window(ctx, editor);
             editor.draw_overlay(ctx, &view);
@@ -358,6 +364,16 @@ impl State {
             self.orbit.set_axis_view(av);
             self.camera_changed();
         }
+        if let Some(mm) = actions.set_focal_mm {
+            self.orbit.vfov_deg = crate::orbit::focal_mm_to_vfov(mm);
+            self.camera_changed();
+        }
+        if actions.start_turntable {
+            self.start_turntable_ui();
+        }
+        if actions.cancel_turntable {
+            self.cancel_turntable();
+        }
         if let Some(name) = actions.demo {
             self.open_demo(name)?;
         }
@@ -383,6 +399,7 @@ impl State {
         if self.settings.denoise {
             self.denoiser.encode(&mut enc);
         }
+        self.display.set_post(self.editor.render2.post);
         self.display.draw(&self.gpu.ctx, &mut enc, &view);
         let extra = self.ui.paint(&self.gpu, &mut enc, &view, out);
         self.gpu
@@ -391,6 +408,7 @@ impl State {
             .submit(extra.into_iter().chain([enc.finish()]));
         frame.present();
         self.finish_previews()?;
+        self.step_turntable()?;
         self.pixel_samples += f64::from(vw) * f64::from(h);
         self.update_stats()
     }

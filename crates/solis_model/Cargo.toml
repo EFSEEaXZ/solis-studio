@@ -4,6 +4,8 @@ description = "Parametric SDF / CSG modelling, surface-nets meshing and .glb exp
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
+repository.workspace = true
 
 [dependencies]
 solis_core.workspace = true

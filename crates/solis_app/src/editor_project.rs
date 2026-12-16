@@ -34,6 +34,14 @@ impl Editor {
             .filter(|(slot, ms)| live_slots.contains(slot) && !ms.is_empty())
             .map(|(&s, ms)| (s, ms.clone()))
             .collect();
+        let paint_canvases = self
+            .tex_paint
+            .canvases
+            .iter()
+            .filter(|(slot, _)| live_slots.contains(slot))
+            .map(|(&s, c)| (s, c.clone()))
+            .collect();
+        let render2 = (!self.render2.is_default()).then(|| self.render2.clone());
         ProjectExtras {
             physics_world: (!pw.is_default()).then_some(pw),
             hair: self.hair.export_grooms(),
@@ -47,6 +55,8 @@ impl Editor {
             world_blockout_exclusions: self.world.blockout_exclusions.clone(),
             poly_meshes,
             poly_modifiers,
+            paint_canvases,
+            render2,
         }
     }
 
@@ -73,6 +83,10 @@ impl Editor {
         self.world.blockout_exclusions = ex.world_blockout_exclusions;
         self.poly.meshes = ex.poly_meshes;
         self.poly.modifiers = ex.poly_modifiers;
+        self.tex_paint.canvases = ex.paint_canvases;
+        if let Some(r2) = ex.render2 {
+            self.render2 = r2;
+        }
     }
     /// CSG of every mesh (aligned with `graph.meshes`, `None` for imported meshes).
     pub fn mesh_csg(&self) -> Vec<Option<Csg>> {

@@ -488,3 +488,70 @@ fn seam_aware_uv_splits_along_marked_seams_and_transforms_islands() {
     assert!((after_uv - before_uv).length() > 1e-3);
     assert!(cut_mesh.tangents.is_some());
 }
+
+#[test]
+fn paint_canvas_3d_stamps_symmetry_island_fill_and_height_normal() {
+    use solis_gamedev::{PaintBlend, PaintBrush, PaintCanvas, StampKind};
+
+    let raw = solis_model::PolyMesh::cube(Vec3::splat(1.0)).to_mesh("PaintCube", 0);
+    let (mesh, _) = unwrap_uv(
+        &raw,
+        &UvConfig {
+            texture_size: 256,
+            margin_px: 4,
+            angle_limit_deg: 52.0,
+        },
+    )
+    .unwrap();
+
+    let mut canvas = PaintCanvas::new_uniform(256, [0.5, 0.5, 0.5], 0.0, 0.5);
+    let brush = PaintBrush {
+        color: [0.9, 0.15, 0.1],
+        metallic: 0.95,
+        roughness: 0.15,
+        height: 0.9,
+        paint_color: true,
+        paint_metallic: true,
+        paint_roughness: true,
+        paint_height: true,
+        radius: 0.22,
+        hardness: 0.5,
+        strength: 1.0,
+        blend: PaintBlend::Normal,
+        stamp: StampKind::Bolt,
+        angle_rad: 0.0,
+        sym_x: true,
+    };
+
+    // Paint a Bolt stamp on the +Y face offset in +X with SymX -> paints both +X and -X!
+    let painted = canvas.paint_3d_dab(&mesh, Vec3::new(0.22, 0.5, 0.0), Vec3::Y, &brush);
+    assert!(painted > 100, "expected painted texels, got {painted}");
+
+    // Every stamp kind works without panic and produces valid PBR maps + height-derived normals.
+    for st in StampKind::ALL {
+        let mut b = brush;
+        b.stamp = st;
+        let _ = canvas.paint_3d_dab(&mesh, Vec3::new(0.0, 0.5, 0.2), Vec3::Y, &b);
+    }
+
+    let filled = canvas.fill_uv_island(&mesh, Some(0), &brush).unwrap();
+    assert!(filled > 50);
+
+    let [col, mr, nrm, ao] = canvas.to_textures("PaintCube", None, 3.0);
+    assert_eq!(col.width, 256);
+    assert_eq!(mr.width, 256);
+    assert_eq!(nrm.width, 256);
+    assert_eq!(ao.width, 256);
+    // Height stamp must perturb tangent-space normals away from flat (128, 128, 255).
+    let perturbed = nrm
+        .rgba8
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| (i32::from(px[0]) - 128).abs() > 4 || (i32::from(px[1]) - 128).abs() > 4)
+        .count();
+    assert!(
+        perturbed > 20,
+        "expected height-to-normal perturbation, got {perturbed} texels"
+    );
+}

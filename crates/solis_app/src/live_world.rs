@@ -294,43 +294,39 @@ pub fn world_tool(ed: &mut Editor, tool: &str, args: &Value) -> Option<Result<Va
     })
 }
 
-fn tool(name: &str, description: &str, required: &[&str], props: Value) -> Value {
-    json!({"name": name, "description": description,
-        "inputSchema": {"type": "object", "required": required, "properties": props}})
-}
-
 pub fn world_schemas(node: &Value) -> Vec<Value> {
+    use crate::mcp::obj_schema;
     vec![
-        tool(
-            "generate_terrain",
-            "Generate procedural FBM + Ridged terrain heightfield with biome splatmap and PBR textures (BaseColor, Roughness, Normal, AO). One undo step.",
-            &[],
-            json!({
+        json!({
+            "name": "generate_terrain",
+            "description": "Generate procedural FBM + Ridged terrain heightfield with biome splatmap and PBR textures (BaseColor, Roughness, Normal, AO). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&[], json!({
                 "preset": {"type": "string", "enum": ["alpine", "canyon", "highland", "volcanic", "archipelago"]},
                 "seed": {"type": "integer", "default": 42},
                 "resolution": {"type": "integer", "default": 128},
                 "size": {"type": "number", "default": 64.0},
                 "height_scale": {"type": "number", "default": 15.0},
                 "tex_resolution": {"type": "integer", "default": 512}
-            }),
-        ),
-        tool(
-            "erode_terrain",
-            "Simulate particle hydraulic erosion + thermal talus erosion on the active terrain and re-bake splatmap and PBR textures. One undo step.",
-            &[],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "erode_terrain",
+            "description": "Simulate particle hydraulic erosion + thermal talus erosion on the active terrain and re-bake splatmap and PBR textures. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&[], json!({
                 "droplets": {"type": "integer", "default": 45000},
                 "thermal_iters": {"type": "integer", "default": 24},
                 "talus_angle_deg": {"type": "number", "default": 36.0},
                 "seed": {"type": "integer"},
                 "tex_resolution": {"type": "integer", "default": 512}
-            }),
-        ),
-        tool(
-            "scatter_props",
-            "Poisson-disk scatter starter props (boulder, pine_tree, ruined_pillar, crate, barrel) or a custom scene `node` onto the terrain with slope/height/biome filtering. One undo step.",
-            &[],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "scatter_props",
+            "description": "Poisson-disk scatter starter props (boulder, pine_tree, ruined_pillar, crate, barrel) or a custom scene `node` onto the terrain with slope/height/biome filtering. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&[], json!({
                 "kind": {"type": "string", "enum": ["boulder", "pine_tree", "ruined_pillar", "crate", "barrel"]},
                 "node": node,
                 "seed": {"type": "integer"},
@@ -342,13 +338,13 @@ pub fn world_schemas(node: &Value) -> Vec<Value> {
                 "biome": {"type": "string", "enum": ["grass", "rock", "sand", "snow"]},
                 "align_to_normal": {"type": "number", "default": 0.35},
                 "sink_offset": {"type": "number", "default": 0.06}
-            }),
-        ),
-        tool(
-            "generate_level_blockout",
-            "Generate a modular grid level blockout (arena, dungeon, ruins) snapped to terrain with -colonly Box/ConvexHull colliders. One undo step.",
-            &[],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "generate_level_blockout",
+            "description": "Generate a modular grid level blockout (arena, dungeon, ruins) snapped to terrain with -colonly Box/ConvexHull colliders. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&[], json!({
                 "preset": {"type": "string", "enum": ["arena", "dungeon", "ruins"]},
                 "seed": {"type": "integer"},
                 "grid_size": {"type": "integer", "default": 7},
@@ -356,19 +352,19 @@ pub fn world_schemas(node: &Value) -> Vec<Value> {
                 "wall_height": {"type": "number", "default": 2.8},
                 "flatten_pad": {"type": "boolean", "default": true},
                 "generate_colliders": {"type": "boolean", "default": true}
-            }),
-        ),
-        tool(
-            "export_world_glb",
-            "Export terrain, PBR textures, modular blockout, -colonly colliders and instanced props (EXT_mesh_gpu_instancing) to a game-ready .glb.",
-            &["path"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "export_world_glb",
+            "description": "Export terrain, PBR textures, modular blockout, -colonly colliders and instanced props (EXT_mesh_gpu_instancing) to a game-ready .glb.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["path"], json!({
                 "path": {"type": "string"},
                 "use_gpu_instancing": {"type": "boolean", "default": true},
                 "include_colliders": {"type": "boolean", "default": true},
                 "save_maps_dir": {"type": "string"}
-            }),
-        ),
+            }))
+        }),
     ]
 }
 

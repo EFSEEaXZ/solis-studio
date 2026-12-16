@@ -4,6 +4,8 @@ description = "Sparse brick SDF sculpting (brushes, symmetry, incremental surfac
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
+repository.workspace = true
 
 [dependencies]
 solis_core.workspace = true

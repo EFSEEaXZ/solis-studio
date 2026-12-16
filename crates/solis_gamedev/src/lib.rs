@@ -17,6 +17,7 @@ pub mod glb;
 mod glb_anim;
 pub mod glb_prefab;
 pub mod glb_world;
+pub mod paint;
 mod quadric;
 pub mod smart_mat;
 mod smart_presets;
@@ -35,6 +36,7 @@ pub use export_pack::{export_engine_pack, EngineTarget};
 pub use glb::{export_animated_glb, export_game_glb, export_scene_glb};
 pub use glb_prefab::{export_game_prefab_glb, GamePrefabInput, PrefabAttachment};
 pub use glb_world::{export_world_glb, WorldGlbInput, WorldPropGroup, WorldStaticMesh};
+pub use paint::{PaintBlend, PaintBrush, PaintCanvas, PaintSample, StampKind};
 pub use smart_mat::{
     BlendMode, MaskGenerator, MaskKind, MaterialLayer, MaterialStack, NoiseKind, SmartPreset,
 };

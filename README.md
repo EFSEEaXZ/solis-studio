@@ -9,10 +9,10 @@
 </p>
 
 <p>
-  <a href="https://github.com/EFSEEaXZ/solis-studio/releases/latest"><img src="https://img.shields.io/badge/release-v1.2.0-d4a359?style=flat-square&labelColor=111113&logo=github&logoColor=ffffff" alt="Release v1.2.0" /></a>
+  <a href="https://github.com/EFSEEaXZ/solis-studio/releases/latest"><img src="https://img.shields.io/badge/release-v1.5.0-d4a359?style=flat-square&labelColor=111113&logo=github&logoColor=ffffff" alt="Release v1.5.0" /></a>
   <img src="https://img.shields.io/badge/binary-18.0%20MiB-1c1c20?style=flat-square&labelColor=111113&logo=rust&logoColor=d4a359" alt="18.0 MiB Rust binary" />
   <img src="https://img.shields.io/badge/gpu-WGSL%20%C2%B7%20wgpu-1c1c20?style=flat-square&labelColor=111113&logo=vulkan&logoColor=d4a359" alt="WGSL wgpu" />
-  <a href="#mcp"><img src="https://img.shields.io/badge/agents-57%20Live%20MCP-1c1c20?style=flat-square&labelColor=111113&logo=modelcontextprotocol&logoColor=d4a359" alt="57 Live MCP Tools" /></a>
+  <a href="#mcp"><img src="https://img.shields.io/badge/agents-112%20MCP%20Tools-1c1c20?style=flat-square&labelColor=111113&logo=modelcontextprotocol&logoColor=d4a359" alt="112 MCP Tools" /></a>
   <a href="COMMERCIAL_LICENSE.md"><img src="https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Commercial-1c1c20?style=flat-square&labelColor=111113" alt="Dual License" /></a>
 </p>
 
@@ -21,6 +21,8 @@
   <a href="#benchmarks">Benchmarks</a> &nbsp;&middot;&nbsp;
   <a href="#solis-forma-and-blender">Comparison</a> &nbsp;&middot;&nbsp;
   <a href="#mcp">MCP</a> &nbsp;&middot;&nbsp;
+  <a href="PRIVACY.md">Privacy</a> &nbsp;&middot;&nbsp;
+  <a href="SECURITY.md">Security</a> &nbsp;&middot;&nbsp;
   <a href="#license">License</a>
 </p>
 
@@ -63,8 +65,8 @@ https://github.com/user-attachments/assets/88804635-769d-49f6-8797-44ed0ec53c3b
       CSG primitives with round/chamfer booleans, sparse brick SDF sculpting (8 brushes, XYZ symmetry), scalp-masked Bezier hair grooms, Voronoi fracture, XPBD cloth/soft bodies and GPU MLS-MPM fluids.
     </td>
     <td width="50%" valign="top">
-      <p><img src="https://img.shields.io/badge/Agents%20%26%20Ownership-57%20MCP%20Tools-d4a359?style=flat-square&labelColor=111113&logo=modelcontextprotocol&logoColor=ffffff" alt="57 MCP Tools" /></p>
-      57 live MCP tools sharing the interactive Studio undo stack (<code>Ctrl+Z</code> undoes agent edits). Every render, <code>.glb</code> and <code>.solis</code> project belongs <strong>100% to you</strong> with zero royalties.
+      <p><img src="https://img.shields.io/badge/Agents%20%26%20Ownership-112%20MCP%20Tools-d4a359?style=flat-square&labelColor=111113&logo=modelcontextprotocol&logoColor=ffffff" alt="112 MCP Tools" /></p>
+      112 annotated MCP tools (3 offline + 109 live) sharing the interactive Studio undo stack (<code>Ctrl+Z</code> undoes agent edits), with optional bearer auth and rate limiting. Every render, <code>.glb</code> and <code>.solis</code> project belongs <strong>100% to you</strong> with zero royalties.
     </td>
   </tr>
 </table>
@@ -181,22 +183,23 @@ Built-in scenes: `cornell`, `lamp`, `hero`, `fracture`, `cloth`, `fluid`, `sculp
 }
 ```
 
-Requests run on the UI thread through the same editor as the mouse: `get_scene` returns what is on screen, `Ctrl+Z` undoes agent edits, and `render_preview` returns an image once the viewport hits the target sample count.
+Requests run on the UI thread through the same editor as the mouse: `get_scene` returns what is on screen, `Ctrl+Z` undoes agent edits, and `render_preview` returns an image once the viewport hits the target sample count. All 112 tools include full MCP `ToolAnnotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). Optional security controls: `SOLIS_LIVE_TOKEN` / `SOLIS_MCP_TOKEN` for constant-time bearer authentication, and `SOLIS_RATE_LIMIT` (default `120` req/s) for token-bucket rate limiting. See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
 
 <details>
-<summary>All 57 live MCP tools</summary>
+<summary>All 109 live MCP tools (+ 3 offline stdio tools = 112 total)</summary>
 
 | Group | Tools |
 | --- | --- |
-| Scene (12) | `get_scene`, `add_primitive`, `csg_op`, `set_transform`, `set_material`, `set_hdri`, `set_camera`, `select`, `undo`, `redo`, `render_preview`, `export_glb` |
-| Physics (8) | `add_physics_body`, `fracture_node`, `add_cloth`, `add_soft_body`, `add_fluid_emitter`, `step_physics`, `play_physics`, `reset_physics` |
-| Sculpt (3) | `sculpt_convert`, `sculpt_stroke`, `sculpt_remesh` |
-| Hair (4) | `hair_generate`, `hair_style`, `hair_shading`, `hair_undo` |
-| Game Asset (4) | `decimate_mesh`, `unwrap_uv`, `bake_maps`, `export_game_asset` |
-| Smart PBR (4) | `apply_smart_material`, `set_material_layers`, `bake_smart_textures`, `export_textured_glb` |
-| Rig &amp; Anim (6) | `auto_rig`, `skin_mesh`, `create_anim_clip`, `set_keyframe`, `set_anim_time`, `export_animated_glb` |
-| Prefab &amp; IK (6) | `solve_ik`, `add_socket`, `attach_to_socket`, `bake_anim_pack`, `generate_colliders`, `export_game_prefab` |
+| Scene &amp; CSG (24) | `get_scene`, `add_primitive`, `add_profile`, `csg_op`, `csg_modifier`, `set_transform`, `set_material`, `delete_node`, `duplicate_node`, `join_nodes`, `separate_loose`, `set_origin`, `apply_material_preset`, `apply_light_preset`, `set_hdri`, `set_camera`, `set_view_mode`, `render_preview`, `export_glb`, `save_project`, `open_project`, `select`, `undo`, `redo` |
+| Quad Modeling &amp; UV (16) | `add_poly_mesh`, `add_quad_profile`, `add_curve_sweep`, `poly_modifier`, `poly_extrude`, `poly_inset`, `poly_bevel`, `poly_loop_cut`, `poly_knife`, `poly_select_loop`, `poly_mark_seam`, `poly_subdivide`, `poly_merge`, `poly_transform_verts`, `unwrap_uv_seams`, `transform_uv_island` |
+| Render, Light &amp; Post 2.0 (7) | `set_sky`, `add_light`, `edit_light`, `clear_lights`, `set_post_process`, `set_camera_lens`, `render_turntable` |
+| Smart PBR &amp; 3D Paint (9) | `apply_smart_material`, `set_material_layers`, `bake_smart_textures`, `export_textured_glb`, `export_texture_pack`, `paint_pbr_dab`, `paint_fill_island`, `paint_sample`, `paint_clear_canvas` |
+| Game Asset (5) | `decimate_mesh`, `unwrap_uv`, `bake_maps`, `run_asset_pipeline`, `export_game_asset` |
+| Rig &amp; Anim 2.0 (15) | `auto_rig`, `move_rig_joint`, `skin_mesh`, `create_anim_clip`, `set_keyframe`, `edit_bone`, `pose_joint`, `key_pose`, `delete_keyframe`, `mirror_pose_or_clip`, `blend_clips`, `paint_skin_weights`, `set_rig_ui`, `set_anim_time`, `export_animated_glb` |
+| Prefab &amp; IK (7) | `solve_ik`, `add_socket`, `attach_to_socket`, `detach_rig_socket`, `bake_anim_pack`, `generate_colliders`, `export_game_prefab` |
 | Morphs &amp; Retarget (5) | `generate_blendshapes`, `set_morph_weights`, `import_glb_animations`, `retarget_animation`, `export_character_glb` |
+| Physics &amp; Fluids (9) | `add_physics_body`, `fracture_node`, `add_cloth`, `add_soft_body`, `add_fluid_emitter`, `step_physics`, `play_physics`, `reset_physics`, `set_physics_world` |
+| Sculpt &amp; Hair (7) | `sculpt_convert`, `sculpt_stroke`, `sculpt_remesh`, `hair_generate`, `hair_style`, `hair_shading`, `hair_undo` |
 | World &amp; Level (5) | `generate_terrain`, `erode_terrain`, `scatter_props`, `generate_level_blockout`, `export_world_glb` |
 
 </details>
@@ -206,7 +209,7 @@ Requests run on the UI thread through the same editor as the mouse: `get_scene` 
 ## Known limitations
 
 - **Materials:** Principled subset only (no subsurface, sheen, coat, thin film, anisotropic metals or participating media). Rough glass has no energy compensation.
-- **Lighting &amp; camera:** triangle emitters and one equirectangular HDRI (no point/spot/sun lights, no light tree). Pinhole camera only (no DoF or motion blur).
+- **Lighting &amp; camera:** up to 8 analytic Point/Spot/Directional lights, procedural Physical Sky + Sun, triangle emitters, and one equirectangular HDRI (no many-light tree or motion blur).
 - **Hair:** tessellated into thin triangle tubes rather than traced as curves (17,100 strands &asymp; 2M triangles). No hair dynamics.
 - **Fluids &amp; denoiser:** Final fluid resolution (121k particles) takes ~77 ms per 1/60 s frame on a 1660 Ti (Studio previews lower, headless uses Final). Denoiser is a viewport-grade A-Trous filter, not OIDN/OptiX.
 - **Hardware coverage:** tested on Windows + GTX 1660 Ti (Vulkan). Linux and macOS release builds come from CI and are untested on real hardware.
@@ -229,6 +232,6 @@ Workspace lints deny `unwrap` and `expect` outside tests.
 
 </details>
 
-## License
+## License &amp; Policies
 
-Dual-licensed under **[AGPL-3.0-or-later](LICENSE)** or a **[Commercial License](COMMERCIAL_LICENSE.md)** for closed-source use. Studio HDRIs are CC0 from Poly Haven and downloaded by `tools/fetch_hdri.py` rather than stored in the repository.
+Dual-licensed under **[AGPL-3.0-or-later](LICENSE)** or a **[Commercial License](COMMERCIAL_LICENSE.md)** for closed-source use. See **[Privacy Policy](PRIVACY.md)** and **[Security Policy](SECURITY.md)**. Studio HDRIs are CC0 from Poly Haven and downloaded by `tools/fetch_hdri.py` rather than stored in the repository.

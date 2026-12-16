@@ -4,6 +4,8 @@ description = "Solis Studio viewer, headless renderer and MCP server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "solis"

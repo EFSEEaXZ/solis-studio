@@ -5,18 +5,25 @@ use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
-use solis_gamedev::{EngineTarget, MaterialStack, SmartPreset, SmartTexConfig};
+use solis_core::glam::{Vec2, Vec3};
+use solis_gamedev::{
+    EngineTarget, MaterialStack, PaintBlend, PaintBrush, SmartPreset, SmartTexConfig, StampKind,
+};
 use solis_gpu::GpuContext;
 
 use crate::editor::Editor;
 use crate::live::node_arg;
 
-pub const SMART_TEX_TOOLS: [&str; 5] = [
+pub const SMART_TEX_TOOLS: [&str; 9] = [
     "apply_smart_material",
     "set_material_layers",
     "bake_smart_textures",
     "export_textured_glb",
     "export_texture_pack",
+    "paint_pbr_dab",
+    "paint_fill_island",
+    "paint_sample",
+    "paint_clear_canvas",
 ];
 
 fn opt_u32(args: &Value, key: &str, lo: u32, hi: u32) -> Result<Option<u32>> {
@@ -192,6 +199,171 @@ fn export_texture_pack(ed: &Editor, args: &Value) -> Result<Value> {
     }))
 }
 
+fn opt_vec3(args: &Value, key: &str) -> Result<Option<Vec3>> {
+    let Some(v) = args.get(key).filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let a = v
+        .as_array()
+        .filter(|a| a.len() == 3)
+        .with_context(|| format!("'{key}' must be [x, y, z]"))?;
+    let mut f = [0.0f32; 3];
+    for (i, item) in a.iter().enumerate() {
+        let x = item
+            .as_f64()
+            .map(|x| x as f32)
+            .filter(|x| x.is_finite())
+            .with_context(|| format!("'{key}[{i}]' must be finite"))?;
+        f[i] = x;
+    }
+    Ok(Some(Vec3::from(f)))
+}
+
+fn parse_paint_brush(args: &Value, default_brush: PaintBrush) -> Result<PaintBrush> {
+    let mut b = default_brush;
+    if let Some(c) = opt_vec3(args, "color")? {
+        b.color = c.clamp(Vec3::ZERO, Vec3::ONE).to_array();
+    }
+    if let Some(v) = opt_f32(args, "metallic")? {
+        b.metallic = v.clamp(0.0, 1.0);
+    }
+    if let Some(v) = opt_f32(args, "roughness")? {
+        b.roughness = v.clamp(0.04, 1.0);
+    }
+    if let Some(v) = opt_f32(args, "height")? {
+        b.height = v.clamp(0.0, 1.0);
+    }
+    if let Some(v) = args.get("paint_color").and_then(Value::as_bool) {
+        b.paint_color = v;
+    }
+    if let Some(v) = args.get("paint_metallic").and_then(Value::as_bool) {
+        b.paint_metallic = v;
+    }
+    if let Some(v) = args.get("paint_roughness").and_then(Value::as_bool) {
+        b.paint_roughness = v;
+    }
+    if let Some(v) = args.get("paint_height").and_then(Value::as_bool) {
+        b.paint_height = v;
+    }
+    if let Some(v) = opt_f32(args, "radius")? {
+        b.radius = v.clamp(0.002, 5.0);
+    }
+    if let Some(v) = opt_f32(args, "hardness")? {
+        b.hardness = v.clamp(0.0, 1.0);
+    }
+    if let Some(v) = opt_f32(args, "strength")? {
+        b.strength = v.clamp(0.0, 1.0);
+    }
+    if let Some(s) = args.get("blend").and_then(Value::as_str) {
+        b.blend = PaintBlend::parse(s)
+            .with_context(|| format!("unknown blend '{s}' (normal|multiply|overlay|add|erase)"))?;
+    }
+    if let Some(s) = args.get("stamp").and_then(Value::as_str) {
+        b.stamp = StampKind::parse(s).with_context(|| {
+            format!("unknown stamp '{s}' (soft|hard|scratch|bolt|weld|crack|grunge)")
+        })?;
+    }
+    if let Some(deg) = opt_f32(args, "angle_deg")? {
+        b.angle_rad = deg.to_radians();
+    }
+    if let Some(sym) = args.get("sym_x").and_then(Value::as_bool) {
+        b.sym_x = sym;
+    }
+    Ok(b)
+}
+
+fn paint_pbr_dab(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let node = node_arg(ed, args, "node")?;
+    if let Some(res) = opt_u32(args, "resolution", 256, 2048)? {
+        ed.tex_paint.resolution = res;
+    }
+    if let Some(hs) = opt_f32(args, "height_strength")? {
+        ed.tex_paint.height_strength = hs.clamp(0.0, 12.0);
+    }
+    let pos = opt_vec3(args, "position")?.context("missing 'position' [x, y, z]")?;
+    let is_local = args.get("local").and_then(Value::as_bool).unwrap_or(false);
+    let inv = ed.graph.nodes[node].transform.matrix().inverse();
+    let local_p = if is_local {
+        pos
+    } else {
+        inv.transform_point3(pos)
+    };
+    let local_n = if let Some(n) = opt_vec3(args, "normal")? {
+        if is_local {
+            n.normalize_or(Vec3::Y)
+        } else {
+            inv.transform_vector3(n).normalize_or(Vec3::Y)
+        }
+    } else {
+        local_p.normalize_or(Vec3::Y)
+    };
+    let brush = parse_paint_brush(args, ed.tex_paint.brush)?;
+    let painted = ed
+        .paint_pbr_dab_local(node, local_p, local_n, brush)
+        .map_err(|e| anyhow!(e))?;
+    Ok(json!({
+        "node": ed.graph.nodes[node].name,
+        "painted_texels": painted,
+        "stamp": brush.stamp.label(),
+        "blend": brush.blend.label(),
+        "sym_x": brush.sym_x,
+        "undo_steps": ed.history.undo_len(),
+    }))
+}
+
+fn paint_fill_island(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let node = node_arg(ed, args, "node")?;
+    if let Some(res) = opt_u32(args, "resolution", 256, 2048)? {
+        ed.tex_paint.resolution = res;
+    }
+    if let Some(hs) = opt_f32(args, "height_strength")? {
+        ed.tex_paint.height_strength = hs.clamp(0.0, 12.0);
+    }
+    let island = opt_u32(args, "island", 0, 100_000)?.map(|i| i as usize);
+    let brush = parse_paint_brush(args, ed.tex_paint.brush)?;
+    let filled = ed
+        .paint_pbr_fill_island(node, island, brush)
+        .map_err(|e| anyhow!(e))?;
+    Ok(json!({
+        "node": ed.graph.nodes[node].name,
+        "island": island,
+        "filled_texels": filled,
+        "undo_steps": ed.history.undo_len(),
+    }))
+}
+
+fn paint_sample(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let node = node_arg(ed, args, "node")?;
+    let uv = args
+        .get("uv")
+        .and_then(Value::as_array)
+        .filter(|a| a.len() == 2)
+        .context("missing 'uv' [u, v]")?;
+    let u = uv[0].as_f64().context("'uv[0]' must be number")? as f32;
+    let v = uv[1].as_f64().context("'uv[1]' must be number")? as f32;
+    let s = ed
+        .paint_pbr_sample_uv(node, Vec2::new(u, v))
+        .map_err(|e| anyhow!(e))?;
+    Ok(json!({
+        "node": ed.graph.nodes[node].name,
+        "uv": [u, v],
+        "color": s.color,
+        "metallic": s.metallic,
+        "roughness": s.roughness,
+        "height": s.height,
+    }))
+}
+
+fn paint_clear_canvas(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let node = node_arg(ed, args, "node")?;
+    ed.paint_pbr_clear(node).map_err(|e| anyhow!(e))?;
+    Ok(json!({
+        "node": ed.graph.nodes[node].name,
+        "cleared": true,
+        "undo_steps": ed.history.undo_len(),
+    }))
+}
+
 /// CPU-side smart texture tools; `bake_smart_textures` returns `None` for GPU dispatch in `viewer_live`.
 pub fn smart_tex_tool(ed: &mut Editor, tool: &str, args: &Value) -> Option<Result<Value>> {
     Some(match tool {
@@ -199,34 +371,34 @@ pub fn smart_tex_tool(ed: &mut Editor, tool: &str, args: &Value) -> Option<Resul
         "set_material_layers" => set_material_layers(ed, args),
         "export_textured_glb" => export_textured_glb(ed, args),
         "export_texture_pack" => export_texture_pack(ed, args),
+        "paint_pbr_dab" => paint_pbr_dab(ed, args),
+        "paint_fill_island" => paint_fill_island(ed, args),
+        "paint_sample" => paint_sample(ed, args),
+        "paint_clear_canvas" => paint_clear_canvas(ed, args),
         _ => return None,
     })
 }
 
-fn tool(name: &str, description: &str, required: &[&str], props: Value) -> Value {
-    json!({"name": name, "description": description,
-        "inputSchema": {"type": "object", "required": required, "properties": props}})
-}
-
 pub fn smart_tex_schemas(node: &Value) -> Vec<Value> {
+    use crate::mcp::obj_schema;
     vec![
-        tool(
-            "apply_smart_material",
-            "Assign a Smart Material preset (worn_steel, mossy_stone, painted_armor, stylized_wood, organic_leather) with optional edge_wear/dirt/grunge multipliers to a node.",
-            &["node", "preset"],
-            json!({
+        json!({
+            "name": "apply_smart_material",
+            "description": "Assign a Smart Material preset (worn_steel, mossy_stone, painted_armor, stylized_wood, organic_leather) with optional edge_wear/dirt/grunge multipliers to a node.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "preset"], json!({
                 "node": node,
                 "preset": {"type": "string", "enum": ["worn_steel", "mossy_stone", "painted_armor", "stylized_wood", "organic_leather"]},
                 "edge_wear": {"type": "number", "default": 1.0},
                 "dirt": {"type": "number", "default": 1.0},
                 "grunge": {"type": "number", "default": 1.0}
-            }),
-        ),
-        tool(
-            "set_material_layers",
-            "Set a custom layered Smart Material stack (full MaterialStack in `stack` or layer array in `layers`) on a node.",
-            &["node"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "set_material_layers",
+            "description": "Set a custom layered Smart Material stack (full MaterialStack in `stack` or layer array in `layers`) on a node.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
                 "node": node,
                 "stack": {"type": "object", "description": "Full MaterialStack JSON"},
                 "layers": {"type": "array", "items": {"type": "object"}, "description": "Array of MaterialLayer JSON objects"},
@@ -234,41 +406,104 @@ pub fn smart_tex_schemas(node: &Value) -> Vec<Value> {
                 "seed": {"type": "integer"},
                 "micro_normal_strength": {"type": "number"},
                 "ao_cavity_darken": {"type": "number"}
-            }),
-        ),
-        tool(
-            "bake_smart_textures",
-            "Generate GPU procedural PBR textures (BaseColor sRGB, MetallicRoughness G=R/B=M, RNM Normal, AO) with edge dilation and attach them to the viewport material. One undo step.",
-            &["node"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "bake_smart_textures",
+            "description": "Generate GPU procedural PBR textures (BaseColor sRGB, MetallicRoughness G=R/B=M, RNM Normal, AO) with edge dilation and attach them to the viewport material. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
                 "node": node,
                 "preset": {"type": "string", "description": "Optional preset override before baking"},
                 "resolution": {"type": "integer", "default": 1024},
                 "margin_px": {"type": "integer", "default": 4},
                 "apply_to_viewport": {"type": "boolean", "default": true},
                 "save_dir": {"type": "string", "description": "Optional directory to dump PNG maps and pbr_sheet_2x2.png"}
-            }),
-        ),
-        tool(
-            "export_textured_glb",
-            "Export a textured game-ready .glb with embedded glTF 2.0 PBR maps (and skeleton + animations if rigged).",
-            &["node", "path"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "export_textured_glb",
+            "description": "Export a textured game-ready .glb with embedded glTF 2.0 PBR maps (and skeleton + animations if rigged).",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "path"], json!({
                 "node": node,
                 "path": {"type": "string"},
                 "save_maps_dir": {"type": "string"}
-            }),
-        ),
-        tool(
-            "export_texture_pack",
-            "Export channel-packed PBR textures for Godot/glTF (ORM+Normal_GL), Unity URP (MaskMap+Normal_GL) or Unreal Engine (ORM+Normal_DX).",
-            &["node", "dir"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "export_texture_pack",
+            "description": "Export channel-packed PBR textures for Godot/glTF (ORM+Normal_GL), Unity URP (MaskMap+Normal_GL) or Unreal Engine (ORM+Normal_DX).",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "dir"], json!({
                 "node": node,
                 "dir": {"type": "string"},
                 "engine": {"type": "string", "enum": ["godot", "unity", "unreal"], "default": "godot"}
-            }),
-        ),
+            }))
+        }),
+        json!({
+            "name": "paint_pbr_dab",
+            "description": "Paint a 3D multi-channel PBR dab (Albedo, Metallic, Roughness, Height -> Normal) onto a UV-mapped mesh with procedural stamps (soft, hard, scratch, bolt, weld, crack, grunge), blend modes and X-symmetry. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "position"], json!({
+                "node": node,
+                "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "normal": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "local": {"type": "boolean", "default": false},
+                "color": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "metallic": {"type": "number"},
+                "roughness": {"type": "number"},
+                "height": {"type": "number"},
+                "height_strength": {"type": "number"},
+                "paint_color": {"type": "boolean"},
+                "paint_metallic": {"type": "boolean"},
+                "paint_roughness": {"type": "boolean"},
+                "paint_height": {"type": "boolean"},
+                "radius": {"type": "number"},
+                "hardness": {"type": "number"},
+                "strength": {"type": "number"},
+                "blend": {"type": "string", "enum": ["normal", "multiply", "overlay", "add", "erase"]},
+                "stamp": {"type": "string", "enum": ["soft", "hard", "scratch", "bolt", "weld", "crack", "grunge"]},
+                "angle_deg": {"type": "number"},
+                "sym_x": {"type": "boolean"},
+                "resolution": {"type": "integer", "default": 1024}
+            }))
+        }),
+        json!({
+            "name": "paint_fill_island",
+            "description": "Flood-fill one UV island (or all islands if `island` omitted) of a mesh's 3D PBR paint canvas. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
+                "node": node,
+                "island": {"type": "integer"},
+                "color": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "metallic": {"type": "number"},
+                "roughness": {"type": "number"},
+                "height": {"type": "number"},
+                "paint_color": {"type": "boolean"},
+                "paint_metallic": {"type": "boolean"},
+                "paint_roughness": {"type": "boolean"},
+                "paint_height": {"type": "boolean"},
+                "strength": {"type": "number"},
+                "blend": {"type": "string", "enum": ["normal", "multiply", "overlay", "add", "erase"]},
+                "resolution": {"type": "integer", "default": 1024}
+            }))
+        }),
+        json!({
+            "name": "paint_sample",
+            "description": "Sample painted PBR channels (Albedo, Metallic, Roughness, Height) at a UV coordinate [u, v].",
+            "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "uv"], json!({
+                "node": node,
+                "uv": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}
+            }))
+        }),
+        json!({
+            "name": "paint_clear_canvas",
+            "description": "Reset a node's 3D PBR paint canvas back to its base material / Smart PBR maps. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({"node": node}))
+        }),
     ]
 }
 

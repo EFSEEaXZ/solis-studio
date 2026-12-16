@@ -426,20 +426,16 @@ pub fn prefab_tool(ed: &mut Editor, tool: &str, args: &Value) -> Option<Result<V
     })
 }
 
-fn tool(name: &str, description: &str, required: &[&str], props: Value) -> Value {
-    json!({"name": name, "description": description,
-        "inputSchema": {"type": "object", "required": required, "properties": props}})
-}
-
-/// JSON schemas for the 6 prefab/IK/collider live MCP tools.
+/// JSON schemas for the prefab/IK/collider live MCP tools.
 pub fn prefab_schemas(node: &Value) -> Vec<Value> {
+    use crate::mcp::obj_schema;
     let v3 = json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3});
     vec![
-        tool(
-            "solve_ik",
-            "Solve analytical 2-Bone IK (with pole_target) or constrained FABRIK chain on a rigged node. One undo step.",
-            &["node", "target"],
-            json!({
+        json!({
+            "name": "solve_ik",
+            "description": "Solve analytical 2-Bone IK (with pole_target) or constrained FABRIK chain on a rigged node. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "target"], json!({
                 "node": node,
                 "mode": {"type": "string", "enum": ["two_bone", "fabrik"]},
                 "limb": {"type": "string", "enum": ["leg_l", "leg_r", "arm_l", "arm_r"]},
@@ -453,78 +449,78 @@ pub fn prefab_schemas(node: &Value) -> Vec<Value> {
                 "weight": {"type": "number", "default": 1.0},
                 "clamp_ground": {"type": "boolean", "default": false},
                 "ground_y": {"type": "number", "default": 0.0}
-            }),
-        ),
-        tool(
-            "add_socket",
-            "Add or update a named attachment socket on a skeleton joint (exported as empty child node in .glb). One undo step.",
-            &["node", "name", "joint"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "add_socket",
+            "description": "Add or update a named attachment socket on a skeleton joint (exported as empty child node in .glb). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "name", "joint"], json!({
                 "node": node,
                 "name": {"type": "string"},
                 "joint": {"type": ["string", "integer"]},
                 "position": v3,
                 "rotation_deg": v3,
                 "scale": {"type": ["number", "array"]}
-            }),
-        ),
-        tool(
-            "attach_to_socket",
-            "Attach a scene mesh/CSG node to a named socket so it tracks the bone during scrubbing and playback. One undo step.",
-            &["node", "socket", "child"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "attach_to_socket",
+            "description": "Attach a scene mesh/CSG node to a named socket so it tracks the bone during scrubbing and playback. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "socket", "child"], json!({
                 "node": node,
                 "socket": {"type": "string"},
                 "child": node,
                 "position": v3,
                 "rotation_deg": v3,
                 "scale": {"type": ["number", "array"]}
-            }),
-        ),
-        tool(
-            "detach_rig_socket",
-            "Detach any scene node attached to a named socket on a rigged node. One undo step.",
-            &["node", "socket"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "detach_rig_socket",
+            "description": "Detach any scene node attached to a named socket on a rigged node. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "socket"], json!({
                 "node": node,
                 "socket": {"type": "string"}
-            }),
-        ),
-        tool(
-            "bake_anim_pack",
-            "Generate and bake IK-solved game animation clips (Run, Jump, AttackSlash, HitReact, Death) with optional Foot-Locking into FK keys. One undo step.",
-            &["node"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "bake_anim_pack",
+            "description": "Generate and bake IK-solved game animation clips (Run, Jump, AttackSlash, HitReact, Death) with optional Foot-Locking into FK keys. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
                 "node": node,
                 "clips": {"type": "array", "items": {"type": "string"}},
                 "foot_lock": {"type": "boolean", "default": true},
                 "ground_y": {"type": "number", "default": 0.0}
-            }),
-        ),
-        tool(
-            "generate_colliders",
-            "Generate Box, Capsule, single ConvexHull or Multi-Hull (2..=16 hulls, <= 32 verts each) collision proxies on a node. One undo step.",
-            &["node"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "generate_colliders",
+            "description": "Generate Box, Capsule, single ConvexHull or Multi-Hull (2..=16 hulls, <= 32 verts each) collision proxies on a node. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
                 "node": node,
                 "mode": {"type": "string", "enum": ["multi_hull", "convex_hull", "box", "capsule"], "default": "multi_hull"},
                 "max_hulls": {"type": "integer", "default": 8},
                 "max_verts": {"type": "integer", "default": 32}
-            }),
-        ),
-        tool(
-            "export_game_prefab",
-            "Export a drop-in game prefab .glb containing skinned mesh, PBR textures, multi-clip animations, empty socket nodes, attached meshes and -colonly colliders.",
-            &["node", "path"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "export_game_prefab",
+            "description": "Export a drop-in game prefab .glb containing skinned mesh, PBR textures, multi-clip animations, empty socket nodes, attached meshes and -colonly colliders.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "path"], json!({
                 "node": node,
                 "path": {"type": "string"},
                 "include_colliders": {"type": "boolean", "default": true},
                 "include_sockets": {"type": "boolean", "default": true},
                 "include_attachments": {"type": "boolean", "default": true},
                 "aspect": {"type": "number", "default": 1.7777778}
-            }),
-        ),
+            }))
+        }),
     ]
 }
 

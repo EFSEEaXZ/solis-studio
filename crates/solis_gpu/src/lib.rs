@@ -14,8 +14,10 @@ mod tracer_update;
 pub use context::GpuContext;
 pub use deform::{DeformRefit, DeformTiming, DeformVertex};
 pub use denoise::Denoiser;
-pub use display::Display;
-pub use gpu_types::{SamplerKind, ViewMode};
+pub use display::{tonemap_rgba8_post, Display, PostProcess};
+pub use gpu_types::{
+    AnalyticLight, AnalyticLightKind, SamplerKind, SkyConfig, ViewMode, MAX_ANALYTIC_LIGHTS,
+};
 pub use readback::read_vec4;
 pub use tracer::{PathTracer, SceneStats};
 pub use tracer_update::RefitTiming;

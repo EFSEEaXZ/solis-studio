@@ -28,9 +28,56 @@ fn env_texel(x: i32, y: i32) -> vec3<f32> {
     return vec3<f32>(env_data[o], env_data[o + 1u], env_data[o + 2u]);
 }
 
-// Radiance from the environment (constant colour when no map is loaded).
+// Procedural Rayleigh + Mie physical sky dome (without the sharp solar disk).
+fn physical_sky_atm(d: vec3<f32>) -> vec3<f32> {
+    let dir = normalize(d);
+    let sun = normalize(params.sun_dir);
+    let sun_h = clamp(sun.y, -0.15, 1.0);
+    let day = smoothstep(-0.08, 0.25, sun_h);
+    let sunset = smoothstep(0.45, -0.02, sun_h) * smoothstep(-0.14, 0.02, sun_h);
+    let turb = clamp((params.sky_turbidity - 1.5) / 6.5, 0.0, 1.0);
+
+    let zenith_day = vec3<f32>(0.09, 0.26, 0.68);
+    let zenith_dusk = vec3<f32>(0.05, 0.08, 0.22);
+    let zenith = mix(zenith_dusk, zenith_day, day);
+
+    let horiz_day = mix(vec3<f32>(0.55, 0.72, 0.92), vec3<f32>(0.76, 0.74, 0.70), turb);
+    let horiz_sunset = vec3<f32>(1.15, 0.42, 0.14);
+    let horizon = mix(horiz_day * (0.12 + 0.88 * day), horiz_sunset, sunset * 0.85);
+
+    if dir.y < 0.0 {
+        let g = clamp(-dir.y * 3.0, 0.0, 1.0);
+        let ground = vec3<f32>(0.14, 0.13, 0.12) * (0.12 + 0.75 * day + 0.35 * sunset);
+        return mix(horizon * 0.65, ground, g);
+    }
+
+    let elev = pow(clamp(dir.y, 0.0, 1.0), 0.48 - 0.14 * turb);
+    var sky = mix(horizon, zenith, elev);
+
+    // Mie forward-scattering solar aureole (Henyey-Greenstein g ~ 0.82).
+    let cos_t = clamp(dot(dir, sun), -1.0, 1.0);
+    let g = 0.82 - 0.14 * turb;
+    let denom = max(1.0 + g * g - 2.0 * g * cos_t, 1e-4);
+    let mie = (1.0 - g * g) / (4.0 * PI * pow(denom, 1.5));
+    let sun_tint = mix(vec3<f32>(1.0, 0.95, 0.88), vec3<f32>(1.25, 0.48, 0.16), sunset);
+    let horizon_boost = 0.35 + 0.65 * pow(1.0 - clamp(dir.y, 0.0, 1.0), 2.5);
+    sky += sun_tint * mie * (0.18 + 0.45 * turb) * horizon_boost * (0.15 + 0.85 * day + 0.6 * sunset);
+    return max(sky, vec3<f32>(0.0));
+}
+
+// Radiance from the environment (HDRI, physical sky, or constant colour).
 fn env_eval(d: vec3<f32>) -> vec3<f32> {
-    if params.env_w == 0u { return params.env; }
+    if params.env_w == 0u {
+        if (params.sky_flags & 1u) != 0u {
+            let dir = normalize(d);
+            var c = physical_sky_atm(dir) * params.env_strength;
+            if dot(dir, normalize(params.sun_dir)) >= params.sun_cos_half {
+                c += params.sun_radiance;
+            }
+            return c;
+        }
+        return params.env;
+    }
     let c = env_image_coords(d);
     let x = c.x - 0.5;
     let y = c.y - 0.5;

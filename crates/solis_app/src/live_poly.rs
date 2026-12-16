@@ -377,67 +377,109 @@ pub fn poly_tool(ed: &mut Editor, tool: &str, args: &Value, at: Vec3) -> Option<
         .then(|| run_poly_tool(ed, tool, args, at))
 }
 
-fn tool(name: &str, description: &str, required: &[&str], props: Value) -> Value {
-    json!({"name": name, "description": description,
-        "inputSchema": {"type": "object", "required": required, "properties": props}})
-}
-
 pub fn poly_schemas(node: &Value) -> Vec<Value> {
+    use crate::mcp::obj_schema;
     let v2 = json!({"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2});
     let v3 = json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3});
     vec![
-        tool("add_poly_mesh", "Add a clean quad-topology polygonal primitive (PolyCube, PolyPlane, PolyCylinder, PolySphere) ready for Edit Mode. One undo step.", &[], json!({
-            "kind": {"type": "string", "enum": ["PolyCube", "PolyPlane", "PolyCylinder", "PolySphere"], "default": "PolyCube"},
-            "size": {"type": "number", "default": 0.25}, "position": v3, "name": {"type": "string"}})),
-        tool("add_quad_profile", "Create a direct clean-quad Lathe or beveled 2D Extrude mesh (no SDF voxelization). One undo step.", &[], json!({
-            "mode": {"type": "string", "enum": ["lathe", "extrude"], "default": "lathe"},
-            "preset": {"type": "string", "description": format!("Lathe: {:?}; Extrude: {:?}", LATHE_PRESETS, EXTRUDE_PRESETS)},
-            "size": {"type": "number", "default": 0.32}, "segments": {"type": "integer", "default": 28},
-            "smooth_subdiv": {"type": "integer", "default": 1}, "depth": {"type": "number"},
-            "bevel": {"type": "number"}, "bevel_segs": {"type": "integer", "default": 2},
-            "position": v3, "name": {"type": "string"}})),
-        tool("add_curve_sweep", "Sweep a twist-free quad tube along a 3D Catmull-Rom curve preset or custom control points. One undo step.", &[], json!({
-            "preset": {"type": "string", "enum": CURVE_PRESETS, "default": "ArchTube"},
-            "points": {"type": "array", "items": v3}, "size": {"type": "number", "default": 0.35},
-            "radius": {"type": "number", "default": 0.025}, "radial_segs": {"type": "integer", "default": 16},
-            "curve_steps": {"type": "integer", "default": 6}, "closed": {"type": "boolean", "default": false},
-            "position": v3, "name": {"type": "string"}})),
-        tool("poly_modifier", "Add, remove, clear or apply a non-destructive PolyModifier (mirror, subsurf, solidify, array, bevel_edges) on a mesh. One undo step.", &["node"], json!({
-            "node": node, "action": {"type": "string", "enum": ["add", "remove", "apply", "clear"], "default": "add"},
-            "modifier": {"type": "object", "description": "Tagged JSON e.g. {\"kind\":\"mirror\",\"axis\":0,\"merge_dist\":0.001,\"clip\":true} or {\"kind\":\"subsurf\",\"levels\":2}"},
-            "index": {"type": "integer", "default": 0}})),
-        tool("poly_extrude", "Extrude faces of a mesh along their normals by `distance`. One undo step.", &["node"], json!({
-            "node": node, "faces": {"type": "array", "items": {"type": "integer"}}, "distance": {"type": "number", "default": 0.1}})),
-        tool("poly_inset", "Inset faces toward their centroids by `amount` (0.02..0.95) with optional `depth`. One undo step.", &["node"], json!({
-            "node": node, "faces": {"type": "array", "items": {"type": "integer"}},
-            "amount": {"type": "number", "default": 0.25}, "depth": {"type": "number", "default": 0.0}})),
-        tool("poly_bevel", "Bevel selected (or all) edges of a mesh by `width` with `segments` (1..8). One undo step.", &["node"], json!({
-            "node": node, "edges": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
-            "width": {"type": "number", "default": 0.025}, "segments": {"type": "integer", "default": 2}})),
-        tool("poly_loop_cut", "Insert `cuts` edge loops across the quad ring of `edge` [a, b] with optional `slide` (-0.9..0.9). One undo step.", &["node"], json!({
-            "node": node, "edge": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
-            "cuts": {"type": "integer", "default": 1}, "slide": {"type": "number", "default": 0.0}})),
-        tool("poly_knife", "Bisect mesh faces with a local-space cutting plane (`point`, `normal`). One undo step.", &["node"], json!({
-            "node": node, "point": v3, "normal": v3, "faces": {"type": "array", "items": {"type": "integer"}}})),
-        tool("poly_select_loop", "Select an edge loop (or quad edge ring when `ring` is true) from seed `edge` [a, b].", &["node"], json!({
-            "node": node, "edge": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
-            "ring": {"type": "boolean", "default": false}})),
-        tool("poly_mark_seam", "Mark or clear UV seam edges on a PolyMesh (drawn red in Edit Mode and respected by unwrap). One undo step.", &["node"], json!({
-            "node": node, "edges": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
-            "marked": {"type": "boolean", "default": true}})),
-        tool("poly_subdivide", "Apply Catmull-Clark smooth subdivision (`levels` 1..4) to a mesh. One undo step.", &["node"], json!({
-            "node": node, "levels": {"type": "integer", "default": 1}})),
-        tool("poly_merge", "Weld vertices within `distance` and drop degenerate faces. One undo step.", &["node"], json!({
-            "node": node, "distance": {"type": "number", "default": 0.005}})),
-        tool("poly_transform_verts", "Move/rotate/scale selected or specified vertices around their centroid. One undo step.", &["node"], json!({
-            "node": node, "vertices": {"type": "array", "items": {"type": "integer"}},
-            "delta": v3, "rotation_deg": v3, "scale": v3})),
-        tool("unwrap_uv_seams", "Seam-aware UV unwrap respecting marked 3D UV seams and recomputing MikkTSpace tangents. One undo step.", &["node"], json!({
-            "node": node, "texture_size": {"type": "integer", "default": 1024},
-            "margin_px": {"type": "integer", "default": 4}, "angle_limit_deg": {"type": "number", "default": 52.0},
-            "seams_only": {"type": "boolean", "default": true}})),
-        tool("transform_uv_island", "Translate, rotate (`rotation_deg`) and scale a UV island by index, updating MikkTSpace tangents. One undo step.", &["node"], json!({
-            "node": node, "island": {"type": "integer", "default": 0}, "delta": v2,
-            "rotation_deg": {"type": "number", "default": 0.0}, "scale": {"type": "number", "default": 1.0}})),
+        json!({"name": "add_poly_mesh",
+            "description": "Add a clean quad-topology polygonal primitive (PolyCube, PolyPlane, PolyCylinder, PolySphere) ready for Edit Mode. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&[], json!({
+                "kind": {"type": "string", "enum": ["PolyCube", "PolyPlane", "PolyCylinder", "PolySphere"], "default": "PolyCube"},
+                "size": {"type": "number", "default": 0.25}, "position": v3, "name": {"type": "string"}}))}),
+        json!({"name": "add_quad_profile",
+            "description": "Create a direct clean-quad Lathe or beveled 2D Extrude mesh (no SDF voxelization). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&[], json!({
+                "mode": {"type": "string", "enum": ["lathe", "extrude"], "default": "lathe"},
+                "preset": {"type": "string", "description": format!("Lathe: {:?}; Extrude: {:?}", LATHE_PRESETS, EXTRUDE_PRESETS)},
+                "size": {"type": "number", "default": 0.32}, "segments": {"type": "integer", "default": 28},
+                "smooth_subdiv": {"type": "integer", "default": 1}, "depth": {"type": "number"},
+                "bevel": {"type": "number"}, "bevel_segs": {"type": "integer", "default": 2},
+                "position": v3, "name": {"type": "string"}}))}),
+        json!({"name": "add_curve_sweep",
+            "description": "Sweep a twist-free quad tube along a 3D Catmull-Rom curve preset or custom control points. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&[], json!({
+                "preset": {"type": "string", "enum": CURVE_PRESETS, "default": "ArchTube"},
+                "points": {"type": "array", "items": v3}, "size": {"type": "number", "default": 0.35},
+                "radius": {"type": "number", "default": 0.025}, "radial_segs": {"type": "integer", "default": 16},
+                "curve_steps": {"type": "integer", "default": 6}, "closed": {"type": "boolean", "default": false},
+                "position": v3, "name": {"type": "string"}}))}),
+        json!({"name": "poly_modifier",
+            "description": "Add, remove, clear or apply a non-destructive PolyModifier (mirror, subsurf, solidify, array, bevel_edges) on a mesh. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
+                "node": node, "action": {"type": "string", "enum": ["add", "remove", "apply", "clear"], "default": "add"},
+                "modifier": {"type": "object", "description": "Tagged JSON e.g. {\"kind\":\"mirror\",\"axis\":0,\"merge_dist\":0.001,\"clip\":true} or {\"kind\":\"subsurf\",\"levels\":2}"},
+                "index": {"type": "integer", "default": 0}}))}),
+        json!({"name": "poly_extrude",
+            "description": "Extrude faces of a mesh along their normals by `distance`. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
+                "node": node, "faces": {"type": "array", "items": {"type": "integer"}}, "distance": {"type": "number", "default": 0.1}}))}),
+        json!({"name": "poly_inset",
+            "description": "Inset faces toward their centroids by `amount` (0.02..0.95) with optional `depth`. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
+                "node": node, "faces": {"type": "array", "items": {"type": "integer"}},
+                "amount": {"type": "number", "default": 0.25}, "depth": {"type": "number", "default": 0.0}}))}),
+        json!({"name": "poly_bevel",
+            "description": "Bevel selected (or all) edges of a mesh by `width` with `segments` (1..8). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
+                "node": node, "edges": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
+                "width": {"type": "number", "default": 0.025}, "segments": {"type": "integer", "default": 2}}))}),
+        json!({"name": "poly_loop_cut",
+            "description": "Insert `cuts` edge loops across the quad ring of `edge` [a, b] with optional `slide` (-0.9..0.9). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
+                "node": node, "edge": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+                "cuts": {"type": "integer", "default": 1}, "slide": {"type": "number", "default": 0.0}}))}),
+        json!({"name": "poly_knife",
+            "description": "Bisect mesh faces with a local-space cutting plane (`point`, `normal`). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
+                "node": node, "point": v3, "normal": v3, "faces": {"type": "array", "items": {"type": "integer"}}}))}),
+        json!({"name": "poly_select_loop",
+            "description": "Select an edge loop (or quad edge ring when `ring` is true) from seed `edge` [a, b].",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
+                "node": node, "edge": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+                "ring": {"type": "boolean", "default": false}}))}),
+        json!({"name": "poly_mark_seam",
+            "description": "Mark or clear UV seam edges on a PolyMesh (drawn red in Edit Mode and respected by unwrap). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
+                "node": node, "edges": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
+                "marked": {"type": "boolean", "default": true}}))}),
+        json!({"name": "poly_subdivide",
+            "description": "Apply Catmull-Clark smooth subdivision (`levels` 1..4) to a mesh. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({"node": node, "levels": {"type": "integer", "default": 1}}))}),
+        json!({"name": "poly_merge",
+            "description": "Weld vertices within `distance` and drop degenerate faces. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({"node": node, "distance": {"type": "number", "default": 0.005}}))}),
+        json!({"name": "poly_transform_verts",
+            "description": "Move/rotate/scale selected or specified vertices around their centroid. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
+                "node": node, "vertices": {"type": "array", "items": {"type": "integer"}},
+                "delta": v3, "rotation_deg": v3, "scale": v3}))}),
+        json!({"name": "unwrap_uv_seams",
+            "description": "Seam-aware UV unwrap respecting marked 3D UV seams and recomputing MikkTSpace tangents. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
+                "node": node, "texture_size": {"type": "integer", "default": 1024},
+                "margin_px": {"type": "integer", "default": 4}, "angle_limit_deg": {"type": "number", "default": 52.0},
+                "seams_only": {"type": "boolean", "default": true}}))}),
+        json!({"name": "transform_uv_island",
+            "description": "Translate, rotate (`rotation_deg`) and scale a UV island by index, updating MikkTSpace tangents. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
+                "node": node, "island": {"type": "integer", "default": 0}, "delta": v2,
+                "rotation_deg": {"type": "number", "default": 0.0}, "scale": {"type": "number", "default": 1.0}}))}),
     ]
 }

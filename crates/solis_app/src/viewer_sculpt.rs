@@ -83,6 +83,25 @@ impl State {
             }
             return true;
         }
+        if self.editor.tex_paint_active() && !self.mods.control_key() {
+            match code {
+                KeyCode::BracketLeft => {
+                    self.editor.tex_paint.brush.radius =
+                        (self.editor.tex_paint.brush.radius / 1.15).max(0.005);
+                    return true;
+                }
+                KeyCode::BracketRight => {
+                    self.editor.tex_paint.brush.radius =
+                        (self.editor.tex_paint.brush.radius * 1.15).min(1.5);
+                    return true;
+                }
+                KeyCode::KeyX => {
+                    self.editor.tex_paint.brush.sym_x = !self.editor.tex_paint.brush.sym_x;
+                    return true;
+                }
+                _ => {}
+            }
+        }
         if self.editor.rig_mode_active() && !self.mods.control_key() {
             let Some(sel) = self.editor.selected else {
                 return false;

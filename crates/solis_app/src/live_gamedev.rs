@@ -289,43 +289,39 @@ pub fn gamedev_tool(ed: &mut Editor, tool: &str, args: &Value) -> Option<Result<
     })
 }
 
-fn tool(name: &str, description: &str, required: &[&str], props: Value) -> Value {
-    json!({"name": name, "description": description,
-        "inputSchema": {"type": "object", "required": required, "properties": props}})
-}
-
 /// JSON schemas of the live game-ready asset tools.
 pub fn gamedev_schemas(node: &Value) -> Vec<Value> {
+    use crate::mcp::obj_schema;
     vec![
-        tool(
-            "decimate_mesh",
-            "QEM decimation of a mesh toward target_tris with boundary/sharp-edge preservation and optional LOD chain (e.g. [4000, 1500, 500]). Remembers the original high-poly mesh for subsequent bake_maps. One undo step.",
-            &["node"],
-            json!({
+        json!({
+            "name": "decimate_mesh",
+            "description": "QEM decimation of a mesh toward target_tris with boundary/sharp-edge preservation and optional LOD chain (e.g. [4000, 1500, 500]). Remembers the original high-poly mesh for subsequent bake_maps. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
                 "node": node,
                 "target_tris": {"type": "integer", "default": 3000},
                 "preserve_boundaries": {"type": "boolean", "default": true},
                 "sharp_angle_deg": {"type": "number", "default": 45.0},
                 "lock_boundaries": {"type": "boolean", "default": false},
                 "lods": {"type": "array", "items": {"type": "integer"}, "description": "Optional LOD triangle targets, e.g. [4000, 1500, 500]"}
-            }),
-        ),
-        tool(
-            "unwrap_uv",
-            "Auto-UV unwrap a mesh into [0, 1]^2 with LSCM charts, uniform texel density, honest pixel padding and MikkTSpace tangents. One undo step.",
-            &["node"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "unwrap_uv",
+            "description": "Auto-UV unwrap a mesh into [0, 1]^2 with LSCM charts, uniform texel density, honest pixel padding and MikkTSpace tangents. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
                 "node": node,
                 "texture_size": {"type": "integer", "default": 1024},
                 "margin_px": {"type": "integer", "default": 4},
                 "angle_limit_deg": {"type": "number", "default": 52.0}
-            }),
-        ),
-        tool(
-            "bake_maps",
-            "GPU-bake Tangent-Space Normal (MikkTSpace), Ambient Occlusion and Curvature maps from a high-poly mesh onto a UV-unwrapped low-poly node. Attaches Normal + AO textures to the node's Principled material. One undo step.",
-            &["node"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "bake_maps",
+            "description": "GPU-bake Tangent-Space Normal (MikkTSpace), Ambient Occlusion and Curvature maps from a high-poly mesh onto a UV-unwrapped low-poly node. Attaches Normal + AO textures to the node's Principled material. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
                 "node": node,
                 "high_node": {"type": ["string", "integer", "null"], "description": "Optional explicit high-poly node; defaults to the pre-decimation mesh of `node`"},
                 "resolution": {"type": "integer", "default": 1024},
@@ -338,31 +334,31 @@ pub fn gamedev_schemas(node: &Value) -> Vec<Value> {
                 "margin_px": {"type": "integer", "default": 4},
                 "maps": {"type": "array", "items": {"type": "string", "enum": ["height", "thickness", "bent_normal", "position", "color_id"]}, "description": "Optional extra maps to bake in the same pass"},
                 "save_dir": {"type": "string", "description": "Optional directory to also write baked PNGs and baked_sheet.png"}
-            }),
-        ),
-        tool(
-            "run_asset_pipeline",
-            "1-click asset pipeline (prop|hero|environment|mobile): Decimate + LODs + Auto-UV + GPU Bake + Smart PBR + Colliders + optional .glb and Engine Texture Pack export.",
-            &["node"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "run_asset_pipeline",
+            "description": "1-click asset pipeline (prop|hero|environment|mobile): Decimate + LODs + Auto-UV + GPU Bake + Smart PBR + Colliders + optional .glb and Engine Texture Pack export.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
                 "node": node,
                 "profile": {"type": "string", "enum": ["prop", "hero", "environment", "mobile"], "default": "prop"},
                 "export_glb": {"type": "string"},
                 "pack_dir": {"type": "string"},
                 "engine": {"type": "string", "enum": ["godot", "unity", "unreal"], "default": "godot"}
-            }),
-        ),
-        tool(
-            "export_game_asset",
-            "Export a game-ready binary glTF (.glb) containing low-poly mesh, UVs, MikkTSpace tangents and embedded PNG Normal/AO textures.",
-            &["node", "path"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "export_game_asset",
+            "description": "Export a game-ready binary glTF (.glb) containing low-poly mesh, UVs, MikkTSpace tangents and embedded PNG Normal/AO textures.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "path"], json!({
                 "node": node,
                 "path": {"type": "string", "description": "Output .glb file path"},
                 "save_maps_dir": {"type": "string", "description": "Optional directory to dump baked PNG maps"},
                 "include_lods": {"type": "boolean", "default": false}
-            }),
-        ),
+            }))
+        }),
     ]
 }
 

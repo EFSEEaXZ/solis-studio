@@ -5,7 +5,8 @@ use std::path::Path;
 
 use egui::{Color32, RichText};
 use solis_gamedev::{
-    BlendMode, EngineTarget, MaskKind, MaterialLayer, NoiseKind, PaintMask, SmartPreset,
+    BlendMode, EngineTarget, MaskKind, MaterialLayer, NoiseKind, PaintBlend, PaintMask,
+    SmartPreset, StampKind,
 };
 
 use crate::editor::Editor;
@@ -132,6 +133,9 @@ pub fn smart_tex_section(ui: &mut egui::Ui, ed: &mut Editor) {
             ensure_stack(ed, sel);
             paint_mask_ui(ui, ed, sel, mesh_slot, has_uv);
         });
+
+    // Interactive 3D Multi-Channel PBR Texture Painting
+    tex_paint_section(ui, ed, sel, has_uv);
 
     // Engine Texture Export Presets (glTF/Godot, Unity URP, Unreal)
     header(ui, "ENGINE TEXTURE PACK");
@@ -400,4 +404,130 @@ fn paint_mask_ui(ui: &mut egui::Ui, ed: &mut Editor, sel: usize, mesh_slot: usiz
             ed.smart_tex.pending_paint_bake = Some(sel);
         }
     });
+}
+
+fn tex_paint_section(ui: &mut egui::Ui, ed: &mut Editor, sel: usize, has_uv: bool) {
+    header(ui, "3D PBR TEXTURE PAINT");
+    let active = ed.tex_paint_active();
+    ui.horizontal(|ui| {
+        let lbl = if active { "Painting (ON)" } else { "3D Paint" };
+        if ui
+            .add_enabled(has_uv, egui::Button::new(lbl).selected(active))
+            .on_hover_text("Paint Albedo/Metallic/Roughness/Height directly on the 3D mesh")
+            .clicked()
+        {
+            ed.set_tex_paint_active(!active);
+        }
+        ui.add_enabled(
+            has_uv,
+            egui::Button::new("Fill Island").selected(ed.tex_paint.fill_island_mode),
+        )
+        .clicked()
+        .then(|| ed.tex_paint.fill_island_mode = !ed.tex_paint.fill_island_mode);
+        if ui
+            .add_enabled(has_uv, egui::Button::new("Clear"))
+            .on_hover_text("Reset painted canvas to base material / Smart PBR")
+            .clicked()
+        {
+            ed.tex_paint.status = Some(match ed.paint_pbr_clear(sel) {
+                Ok(()) => "cleared paint canvas".to_owned(),
+                Err(e) => format!("error: {e}"),
+            });
+        }
+    });
+
+    ui.horizontal(|ui| {
+        let b = &mut ed.tex_paint.brush;
+        ui.toggle_value(&mut b.paint_color, "Col");
+        ui.toggle_value(&mut b.paint_metallic, "Met");
+        ui.toggle_value(&mut b.paint_roughness, "Rgh");
+        ui.toggle_value(&mut b.paint_height, "Hgt");
+    });
+
+    {
+        let b = &mut ed.tex_paint.brush;
+        ui.horizontal(|ui| {
+            ui.color_edit_button_rgb(&mut b.color);
+            ui.label("Color");
+            ui.checkbox(&mut b.sym_x, "Sym X");
+        });
+        ui.add(egui::Slider::new(&mut b.metallic, 0.0..=1.0).text("Metal"));
+        ui.add(egui::Slider::new(&mut b.roughness, 0.04..=1.0).text("Rough"));
+        if b.paint_height {
+            ui.add(egui::Slider::new(&mut b.height, 0.0..=1.0).text("Height"));
+            ui.add(
+                egui::Slider::new(&mut ed.tex_paint.height_strength, 0.0..=8.0)
+                    .step_by(0.25)
+                    .text("Bump"),
+            );
+        }
+        let b = &mut ed.tex_paint.brush;
+        ui.add(
+            egui::Slider::new(&mut b.radius, 0.005..=0.5)
+                .logarithmic(true)
+                .text("Radius"),
+        );
+        ui.add(egui::Slider::new(&mut b.hardness, 0.0..=1.0).text("Hard"));
+        ui.add(egui::Slider::new(&mut b.strength, 0.02..=1.0).text("Strength"));
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Stamp").small());
+            egui::ComboBox::from_id_salt("tex_paint_stamp")
+                .selected_text(b.stamp.label())
+                .width(74.0)
+                .show_ui(ui, |ui| {
+                    for s in StampKind::ALL {
+                        ui.selectable_value(&mut b.stamp, s, s.label());
+                    }
+                });
+            egui::ComboBox::from_id_salt("tex_paint_blend")
+                .selected_text(b.blend.label())
+                .width(68.0)
+                .show_ui(ui, |ui| {
+                    for bm in PaintBlend::ALL {
+                        ui.selectable_value(&mut b.blend, bm, bm.label());
+                    }
+                });
+        });
+
+        let mut deg = b.angle_rad.to_degrees();
+        if ui
+            .add(egui::Slider::new(&mut deg, -180.0..=180.0).text("Angle°"))
+            .changed()
+        {
+            b.angle_rad = deg.to_radians();
+        }
+    }
+
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Res").small());
+        egui::ComboBox::from_id_salt("tex_paint_res")
+            .selected_text(format!("{}", ed.tex_paint.resolution))
+            .width(58.0)
+            .show_ui(ui, |ui| {
+                for sz in TEX_SIZES {
+                    ui.selectable_value(&mut ed.tex_paint.resolution, sz, format!("{sz}"));
+                }
+            });
+        if ui
+            .add_enabled(has_uv, egui::Button::new("Fill All"))
+            .on_hover_text("Flood-fill all UV islands with current brush channels")
+            .clicked()
+        {
+            let brush = ed.tex_paint.brush;
+            ed.tex_paint.status = Some(match ed.paint_pbr_fill_island(sel, None, brush) {
+                Ok(n) => format!("filled {n} texels"),
+                Err(e) => format!("error: {e}"),
+            });
+        }
+    });
+
+    ui.label(
+        RichText::new("Drag paint · Ctrl erase · Alt pick · [ ] rad · X sym")
+            .small()
+            .color(Color32::from_gray(132)),
+    );
+    if let Some(s) = &ed.tex_paint.status {
+        ui.label(RichText::new(s).small().color(Color32::from_gray(155)));
+    }
 }

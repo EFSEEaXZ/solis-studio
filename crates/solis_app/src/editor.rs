@@ -28,6 +28,8 @@ pub mod lights;
 pub mod model;
 #[path = "editor_morph.rs"]
 mod morph;
+#[path = "editor_paint.rs"]
+pub mod paint;
 #[path = "editor_physics.rs"]
 mod physics;
 #[path = "editor_poly.rs"]
@@ -81,10 +83,14 @@ pub struct Editor {
     pub rig: rig::RigState,
     /// Procedural Smart Materials and GPU PBR texturing.
     pub smart_tex: smart_tex::SmartTexState,
+    /// Interactive 3D multi-channel PBR texture painting (`Albedo / Metallic / Roughness / Height`).
+    pub tex_paint: paint::TexPaintState,
     /// Procedural world terrain, scatter and modular blockout state.
     pub world: world::WorldState,
     /// Polygonal Edit Mode state (Vertex / Edge / Face selection and quad operations).
     pub poly: poly::PolyEditState,
+    /// Render, Light, Camera & Post 2.0 state (Physical Sky, Analytic Lights, DoF, Post).
+    pub render2: lights::Render2State,
     /// Lazily compiled GPU compute pipelines for baking, dilation and Smart PBR.
     pub(crate) bake_pipes: Option<Arc<solis_gamedev::GpuBakePipelines>>,
     /// CSG of each mesh made in Studio (aligned with `graph.meshes`).
@@ -125,8 +131,10 @@ impl Editor {
             gamedev: Default::default(),
             rig: Default::default(),
             smart_tex: Default::default(),
+            tex_paint: Default::default(),
             world: Default::default(),
             poly: Default::default(),
+            render2: Default::default(),
             bake_pipes: None,
             pick: None,
             drag: None,
@@ -281,6 +289,8 @@ impl Editor {
             .collect();
         self.hair.remap_emitters(map);
         self.sculpt.remap_stroke_node(map);
+        self.tex_paint.stroke = None;
+        self.tex_paint.cursor = None;
         for asset in self.rig.assets.values_mut() {
             asset.attachments.retain_mut(|att| {
                 if let Some(nn) = remap(att.child_node) {
@@ -300,6 +310,8 @@ impl Editor {
             self.smart_tex.latest_pbr.clear();
             self.smart_tex.pending_bake = None;
             self.drag = None;
+            self.tex_paint.stroke = None;
+            self.tex_paint.cursor = None;
             self.poly.clear_selection();
             self.poly.clear_tools();
             self.mark_changed(before);
@@ -456,6 +468,9 @@ impl Editor {
         if self.rig_cancel_tool() {
             return true;
         }
+        if self.paint_pbr_cancel() {
+            return true;
+        }
         let Some((_, before)) = self.drag.take() else {
             return false;
         };
@@ -518,6 +533,7 @@ impl Editor {
         if self.show_grid {
             draw_ground_grid(&painter, view, ppp);
         }
+        self.draw_lights_overlay(&painter, view, ppp);
         if self.sculpt.active {
             crate::sculpt_panel::draw_cursor(ctx, view, self);
             return;
@@ -548,6 +564,8 @@ impl Editor {
         }
         if self.poly.active {
             self.draw_poly_overlay(&painter, view, ppp);
+        } else if self.tex_paint_active() {
+            self.draw_tex_paint_overlay(&painter, view, ppp);
         } else if !self.rig_mode_active() {
             if let Some(t) = self.selected_transform() {
                 gizmo::draw(&painter, view, self.mode, &t, self.hot_axis, ppp);
@@ -588,6 +606,14 @@ impl Editor {
         }
         self.geometry_dirty = false;
         self.materials_dirty = false;
+        tracer.set_physical_sky(self.render2.sky);
+        tracer.set_analytic_lights(&self.render2.analytic_lights);
+        tracer.set_firefly_clamp(self.render2.firefly_clamp);
+        let focal_mm = crate::orbit::vfov_to_focal_mm(self.graph.camera.vfov_deg);
+        tracer.set_dof(
+            self.render2.aperture_radius(focal_mm),
+            self.render2.dof_focus_dist,
+        );
         Ok(())
     }
 

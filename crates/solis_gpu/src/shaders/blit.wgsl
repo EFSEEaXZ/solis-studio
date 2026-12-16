@@ -1,13 +1,16 @@
-// Fullscreen triangle: accumulation buffer -> exposure -> tonemap -> (optional) sRGB OETF.
-// Same math as solis_core::tonemap.
+// Fullscreen triangle: accumulation buffer + half-res Gaussian bloom -> color grading -> exposure -> tonemap -> vignette -> (optional) sRGB OETF.
+// Exact GPU mirror of `solis_gpu::display::tonemap_rgba8_post` and `solis_core::tonemap`.
 
 struct DisplayParams {
     width: u32, height: u32, exposure: f32, mode: u32,
-    encode_srgb: u32, pad0: u32, pad1: u32, pad2: u32,
+    encode_srgb: u32, bloom_strength: f32, bloom_threshold: f32, bloom_radius: f32,
+    vignette: f32, contrast: f32, saturation: f32, temperature: f32,
+    tint: f32, bloom_w: u32, bloom_h: u32, pad0: u32,
 }
 
 @group(0) @binding(0) var<uniform> disp: DisplayParams;
 @group(0) @binding(1) var<storage, read> accum: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> bloom_buf: array<vec4<f32>>;
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -60,15 +63,61 @@ fn agx(c: vec3<f32>) -> vec3<f32> {
     return clamp(pow(max(o, vec3<f32>(0.0)), vec3<f32>(2.2)), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+fn sample_bloom_bilinear(px: f32, py: f32) -> vec3<f32> {
+    let bx = px * 0.5 - 0.5;
+    let by = py * 0.5 - 0.5;
+    let max_x = i32(disp.bloom_w) - 1;
+    let max_y = i32(disp.bloom_h) - 1;
+    let x0 = clamp(i32(floor(bx)), 0, max_x);
+    let y0 = clamp(i32(floor(by)), 0, max_y);
+    let x1 = min(x0 + 1, max_x);
+    let y1 = min(y0 + 1, max_y);
+    let tx = clamp(bx - floor(bx), 0.0, 1.0);
+    let ty = clamp(by - floor(by), 0.0, 1.0);
+    let bw = disp.bloom_w;
+    let c00 = bloom_buf[u32(y0) * bw + u32(x0)].xyz;
+    let c10 = bloom_buf[u32(y0) * bw + u32(x1)].xyz;
+    let c01 = bloom_buf[u32(y1) * bw + u32(x0)].xyz;
+    let c11 = bloom_buf[u32(y1) * bw + u32(x1)].xyz;
+    return mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
+}
+
 @fragment
 fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let x = min(u32(pos.x), disp.width - 1u);
     let y = min(u32(pos.y), disp.height - 1u);
+    let gain = exp2(disp.exposure);
     let a = accum[y * disp.width + x];
-    let c = max(a.xyz / max(a.w, 1.0) * exp2(disp.exposure), vec3<f32>(0.0));
+    var c = max(a.xyz / max(a.w, 1.0) * gain, vec3<f32>(0.0));
+    if disp.bloom_strength > 1e-4 {
+        c += sample_bloom_bilinear(f32(x) + 0.5, f32(y) + 0.5) * disp.bloom_strength;
+    }
+    if abs(disp.temperature) > 1e-4 || abs(disp.tint) > 1e-4 {
+        let wb = max(vec3<f32>(
+            1.0 + disp.temperature * 0.22 + disp.tint * 0.08,
+            1.0 - disp.tint * 0.14,
+            1.0 - disp.temperature * 0.22 + disp.tint * 0.08,
+        ), vec3<f32>(0.2));
+        c = max(c * wb, vec3<f32>(0.0));
+    }
+    if abs(disp.contrast - 1.0) > 1e-4 {
+        c = pow(max(c / 0.18, vec3<f32>(0.0)), vec3<f32>(disp.contrast)) * 0.18;
+    }
+    if abs(disp.saturation - 1.0) > 1e-4 {
+        let lum = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+        c = max(mix(vec3<f32>(lum), c, disp.saturation), vec3<f32>(0.0));
+    }
     var m = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
     if disp.mode == 1u { m = aces_fitted(c); }
     if disp.mode == 2u { m = agx(c); }
+    if disp.vignette > 1e-4 {
+        let uv = vec2<f32>(
+            (f32(x) + 0.5) / f32(disp.width) * 2.0 - 1.0,
+            (f32(y) + 0.5) / f32(disp.height) * 2.0 - 1.0,
+        );
+        let r2 = dot(uv, uv) * 0.5;
+        m *= clamp(1.0 - disp.vignette * r2, 0.0, 1.0);
+    }
     if disp.encode_srgb == 1u { m = srgb_oetf(m); }
     return vec4<f32>(m, 1.0);
 }

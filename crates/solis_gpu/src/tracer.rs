@@ -10,7 +10,10 @@ use crate::buffers::{
     create_accum, create_gbuf, make_bind_group, pack_env, EnvLayout, TraceBindings,
 };
 use crate::context::GpuContext;
-use crate::gpu_types::{GpuParams, SamplerKind};
+use crate::gpu_types::{
+    AnalyticLight, GpuAnalyticLights, GpuParams, SamplerKind, SkyConfig, MAX_ANALYTIC_LIGHTS,
+    SKY_FLAG_PHYSICAL,
+};
 use crate::pack::pack_scene;
 use crate::readback::{read_buffer, read_vec4};
 
@@ -66,6 +69,9 @@ pub struct PathTracer {
     accum: wgpu::Buffer,
     gbuf: wgpu::Buffer,
     env_buf: wgpu::Buffer,
+    extra_lights_buf: wgpu::Buffer,
+    extra_lights: GpuAnalyticLights,
+    extra_lights_dirty: bool,
     pub(crate) env_layout: EnvLayout,
     counter: wgpu::Buffer,
     pub(crate) params: GpuParams,
@@ -159,6 +165,12 @@ impl PathTracer {
         });
         let (env_data, env_layout) = pack_env(None);
         let env_buf = storage(device, "env", bytemuck::cast_slice(&env_data));
+        let extra_lights = GpuAnalyticLights::zeroed();
+        let extra_lights_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("extra_lights"),
+            contents: bytemuck::bytes_of(&extra_lights),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
         let accum = create_accum(device, width, height);
         let gbuf = create_gbuf(device, width, height);
         let counter = device.create_buffer(&wgpu::BufferDescriptor {
@@ -180,6 +192,7 @@ impl PathTracer {
                     counter: &counter,
                     env: &env_buf,
                     gbuf: &gbuf,
+                    extra_lights: &extra_lights_buf,
                 },
             )
         })?;
@@ -199,6 +212,9 @@ impl PathTracer {
             accum,
             gbuf,
             env_buf,
+            extra_lights_buf,
+            extra_lights,
+            extra_lights_dirty: false,
             env_layout,
             counter,
             params,
@@ -223,6 +239,7 @@ impl PathTracer {
                     counter: &self.counter,
                     env: &self.env_buf,
                     gbuf: &self.gbuf,
+                    extra_lights: &self.extra_lights_buf,
                 },
             )
         })?;
@@ -362,6 +379,69 @@ impl PathTracer {
         }
     }
 
+    /// Configures thin-lens Depth of Field (`aperture = 0` disables DoF / restores pinhole).
+    pub fn set_dof(&mut self, aperture: f32, focus_dist: f32) {
+        let a = aperture.max(0.0);
+        let d = focus_dist.max(0.01);
+        if (self.params.dof_aperture - a).abs() > 1e-6
+            || (self.params.dof_focus_dist - d).abs() > 1e-4
+        {
+            self.params.dof_aperture = a;
+            self.params.dof_focus_dist = d;
+            self.reset();
+        }
+    }
+
+    /// Clamps indirect bounce radiance to suppress fireflies (`0.0` = disabled / unbiased).
+    pub fn set_firefly_clamp(&mut self, clamp: f32) {
+        let c = clamp.max(0.0);
+        if (self.params.firefly_clamp - c).abs() > 1e-4 {
+            self.params.firefly_clamp = c;
+            self.reset();
+        }
+    }
+
+    /// Configures the procedural Rayleigh/Mie Physical Sky and Sun disk.
+    pub fn set_physical_sky(&mut self, sky: SkyConfig) {
+        let flags = if sky.enabled { SKY_FLAG_PHYSICAL } else { 0 };
+        let dir = sky.sun_dir();
+        let cos_h = sky.sun_cos_half();
+        let rad = sky.sun_radiance();
+        let turb = sky.turbidity.clamp(1.5, 8.0);
+        if self.params.sky_flags != flags
+            || self.params.sun_dir != dir
+            || (self.params.sun_cos_half - cos_h).abs() > 1e-6
+            || self.params.sun_radiance != rad
+            || (self.params.sky_turbidity - turb).abs() > 1e-4
+        {
+            self.params.sky_flags = flags;
+            self.params.sun_dir = dir;
+            self.params.sun_cos_half = cos_h;
+            self.params.sun_radiance = rad;
+            self.params.sky_turbidity = turb;
+            self.reset();
+        }
+    }
+
+    /// Uploads up to `MAX_ANALYTIC_LIGHTS` analytic Point / Spot / Directional lights.
+    pub fn set_analytic_lights(&mut self, lights: &[AnalyticLight]) {
+        let mut next = GpuAnalyticLights::zeroed();
+        let mut n = 0usize;
+        for lt in lights {
+            if !lt.enabled || lt.intensity <= 0.0 || n >= MAX_ANALYTIC_LIGHTS {
+                continue;
+            }
+            next.lights[n] = lt.to_gpu();
+            n += 1;
+        }
+        next.count = n as u32;
+        if bytemuck::bytes_of(&self.extra_lights) != bytemuck::bytes_of(&next) {
+            self.extra_lights = next;
+            self.extra_lights_dirty = true;
+            self.reset();
+        }
+    }
+
     pub fn resize(&mut self, ctx: &GpuContext, width: u32, height: u32) -> Result<()> {
         self.params.width = width.max(1);
         self.params.height = height.max(1);
@@ -391,6 +471,14 @@ impl PathTracer {
         self.params.spp = spp;
         ctx.queue
             .write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&self.params));
+        if self.extra_lights_dirty {
+            ctx.queue.write_buffer(
+                &self.extra_lights_buf,
+                0,
+                bytemuck::bytes_of(&self.extra_lights),
+            );
+            self.extra_lights_dirty = false;
+        }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("trace"),

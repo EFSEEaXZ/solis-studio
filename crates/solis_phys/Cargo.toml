@@ -4,6 +4,8 @@ description = "Deterministic rigid body physics and Voronoi fracture for Solis S
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
+repository.workspace = true
 
 [dependencies]
 glam.workspace = true

@@ -28,6 +28,21 @@ struct Params {
     sampler_kind: u32, seed: u32, tex_count: u32, view_flags: u32,
     env_w: u32, env_h: u32, env_strength: f32, env_prob: f32,
     env_rot_cos: f32, env_rot_sin: f32, env_marg_off: u32, env_cond_off: u32,
+    dof_aperture: f32, dof_focus_dist: f32, firefly_clamp: f32, sky_flags: u32,
+    sun_dir: vec3<f32>, sun_cos_half: f32,
+    sun_radiance: vec3<f32>, sky_turbidity: f32,
+}
+
+struct AnalyticLight {
+    pos_kind: vec4<f32>,
+    dir_radius: vec4<f32>,
+    color_intensity: vec4<f32>,
+    cone: vec4<f32>,
+}
+
+struct AnalyticLights {
+    count: u32, pad0: u32, pad1: u32, pad2: u32,
+    lights: array<AnalyticLight, 8>,
 }
 
 // Intersection data only (48 B); shading attributes live in `attrs`.
@@ -69,5 +84,6 @@ struct Hit { t: f32, u: f32, v: f32, tri: u32 }
 @group(0) @binding(11) var<storage, read> env_data: array<f32>;
 // Denoiser guides, 3 vec4 per pixel: (albedo sum, n), (normal sum, 0), (lum sum, lum^2 sum, 0, 0).
 @group(0) @binding(12) var<storage, read_write> gbuf: array<vec4<f32>>;
+@group(0) @binding(13) var<uniform> extra_lights: AnalyticLights;
 
 var<private> ray_count: u32;

@@ -8,7 +8,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use solis_core::glam::{Mat4, Quat, Vec3};
 use solis_core::graph::Transform;
-use solis_gamedev::MaterialStack;
+use solis_gamedev::{MaterialStack, PaintCanvas};
 use solis_hair::{GenParams, Groom, Guide, Mask, Preset, Root};
 use solis_model::{PolyMesh, PolyModifier};
 use solis_phys::xpbd::Wind;
@@ -20,6 +20,7 @@ use solis_rig::{
 use solis_world::{BiomePreset, Heightfield};
 
 use super::codec;
+use crate::editor::lights::Render2State;
 use crate::editor::rig::{RigAsset, SocketAttachment};
 
 /// In-memory v6 subsystem payload restored alongside [`super::Project`].
@@ -37,6 +38,8 @@ pub struct ProjectExtras {
     pub world_blockout_exclusions: HashMap<usize, [f32; 4]>,
     pub poly_meshes: BTreeMap<usize, PolyMesh>,
     pub poly_modifiers: BTreeMap<usize, Vec<PolyModifier>>,
+    pub paint_canvases: BTreeMap<usize, PaintCanvas>,
+    pub render2: Option<Render2State>,
 }
 
 impl ProjectExtras {
@@ -53,6 +56,8 @@ impl ProjectExtras {
             && self.world_blockout_exclusions.is_empty()
             && self.poly_meshes.is_empty()
             && self.poly_modifiers.is_empty()
+            && self.paint_canvases.is_empty()
+            && self.render2.as_ref().is_none_or(Render2State::is_default)
     }
 }
 
@@ -109,6 +114,22 @@ pub struct ExtrasV6 {
     pub poly_meshes: Vec<PolyMeshV6>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub poly_modifiers: Vec<(usize, Vec<PolyModifier>)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paint_canvases: Vec<PaintCanvasV6>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub render2: Option<Render2State>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct PaintCanvasV6 {
+    pub mesh: usize,
+    /// PNG-compressed RGBA8: RGB = sRGB albedo, A = touched mask.
+    pub albedo_png: String,
+    /// PNG-compressed RGBA8: R = metallic, G = roughness, B = height, A = ao.
+    pub mrha_png: String,
+    /// Optional PNG-compressed RGBA8 initial base albedo (for Erase).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_albedo_png: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -795,6 +816,44 @@ pub fn encode(ex: &ProjectExtras) -> Option<ExtrasV6> {
         .filter(|(_, ms)| !ms.is_empty())
         .map(|(&m, ms)| (m, ms.clone()))
         .collect();
+    let mut paint_canvases = Vec::with_capacity(ex.paint_canvases.len());
+    for (&mesh, c) in &ex.paint_canvases {
+        let n = (c.width as usize).saturating_mul(c.height as usize);
+        if c.albedo.len() != n * 4 || c.metallic.len() != n || c.roughness.len() != n {
+            continue;
+        }
+        let mut alb_t = c.albedo.clone();
+        for (i, &t) in c.touched.iter().take(n).enumerate() {
+            alb_t[i * 4 + 3] = t;
+        }
+        let mut mrha = Vec::with_capacity(n * 4);
+        for i in 0..n {
+            mrha.extend_from_slice(&[
+                c.metallic[i],
+                c.roughness[i],
+                c.height_map.get(i).copied().unwrap_or(128),
+                c.ao.get(i).copied().unwrap_or(255),
+            ]);
+        }
+        let Ok(albedo_png) = codec::png(c.width, c.height, &alb_t) else {
+            continue;
+        };
+        let Ok(mrha_png) = codec::png(c.width, c.height, &mrha) else {
+            continue;
+        };
+        let base_albedo_png = if c.base_albedo != c.albedo && c.base_albedo.len() == n * 4 {
+            codec::png(c.width, c.height, &c.base_albedo).ok()
+        } else {
+            None
+        };
+        paint_canvases.push(PaintCanvasV6 {
+            mesh,
+            albedo_png,
+            mrha_png,
+            base_albedo_png,
+        });
+    }
+    let render2 = ex.render2.as_ref().filter(|r| !r.is_default()).cloned();
     if physics_world.is_none()
         && hair.is_empty()
         && rigs.is_empty()
@@ -804,6 +863,8 @@ pub fn encode(ex: &ProjectExtras) -> Option<ExtrasV6> {
         && world.is_none()
         && poly_meshes.is_empty()
         && poly_modifiers.is_empty()
+        && paint_canvases.is_empty()
+        && render2.is_none()
     {
         return None;
     }
@@ -817,6 +878,8 @@ pub fn encode(ex: &ProjectExtras) -> Option<ExtrasV6> {
         world,
         poly_meshes,
         poly_modifiers,
+        paint_canvases,
+        render2,
     })
 }
 
@@ -919,5 +982,57 @@ pub fn decode(raw: Option<ExtrasV6>, meshes: usize, nodes: usize) -> Result<Proj
             out.poly_modifiers.insert(m, ms);
         }
     }
+    for pc in v6.paint_canvases {
+        if pc.mesh >= meshes {
+            continue;
+        }
+        let (w, h, mut alb_t) = codec::read_png(&pc.albedo_png)?;
+        let (mw, mh, mrha) = codec::read_png(&pc.mrha_png)?;
+        if w != mw || h != mh {
+            bail!("paint canvas {} dimension mismatch", pc.mesh);
+        }
+        let n = (w as usize).saturating_mul(h as usize);
+        let mut touched = vec![0u8; n];
+        for i in 0..n {
+            touched[i] = alb_t[i * 4 + 3];
+            alb_t[i * 4 + 3] = 255;
+        }
+        let mut metallic = vec![0u8; n];
+        let mut roughness = vec![128u8; n];
+        let mut height_map = vec![128u8; n];
+        let mut ao = vec![255u8; n];
+        for i in 0..n {
+            metallic[i] = mrha[i * 4];
+            roughness[i] = mrha[i * 4 + 1];
+            height_map[i] = mrha[i * 4 + 2];
+            ao[i] = mrha[i * 4 + 3];
+        }
+        let base_albedo = match pc.base_albedo_png {
+            Some(ref b64) => {
+                let (bw, bh, data) = codec::read_png(b64)?;
+                if bw == w && bh == h {
+                    data
+                } else {
+                    alb_t.clone()
+                }
+            }
+            None => alb_t.clone(),
+        };
+        out.paint_canvases.insert(
+            pc.mesh,
+            PaintCanvas {
+                width: w,
+                height: h,
+                base_albedo,
+                albedo: alb_t,
+                metallic,
+                roughness,
+                height_map,
+                ao,
+                touched,
+            },
+        );
+    }
+    out.render2 = v6.render2;
     Ok(out)
 }

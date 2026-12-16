@@ -120,3 +120,97 @@ fn smart_tex_mcp_pipeline_and_undo_redo() {
     assert!(exp["bytes"].as_u64().unwrap() > 1024);
     let _ = std::fs::remove_file(&tmp);
 }
+
+#[test]
+fn paint_pbr_mcp_dab_island_sample_and_undo() {
+    let mut ed = Editor::new(load_scene("cornell").unwrap());
+    let at = solis_core::glam::Vec3::ZERO;
+    let added = editor_tool(
+        &mut ed,
+        "add_primitive",
+        &json!({"kind": "Box", "size": 0.4, "name": "PaintBox"}),
+        at,
+    )
+    .unwrap()
+    .unwrap();
+    let name = added["name"].as_str().unwrap().to_owned();
+
+    editor_tool(
+        &mut ed,
+        "unwrap_uv",
+        &json!({"node": name, "texture_size": 256, "margin_px": 2}),
+        at,
+    )
+    .unwrap()
+    .unwrap();
+
+    let filled = editor_tool(
+        &mut ed,
+        "paint_fill_island",
+        &json!({
+            "node": name,
+            "resolution": 256,
+            "color": [0.18, 0.34, 0.62],
+            "metallic": 0.2,
+            "roughness": 0.45,
+            "strength": 1.0
+        }),
+        at,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(filled["filled_texels"].as_u64().unwrap() > 5000);
+
+    let dab = editor_tool(
+        &mut ed,
+        "paint_pbr_dab",
+        &json!({
+            "node": name,
+            "local": true,
+            "position": [0.08, 0.0, 0.2],
+            "normal": [0.0, 0.0, 1.0],
+            "color": [0.95, 0.72, 0.15],
+            "metallic": 0.95,
+            "roughness": 0.18,
+            "height": 0.92,
+            "paint_height": true,
+            "height_strength": 4.0,
+            "radius": 0.12,
+            "strength": 1.0,
+            "stamp": "bolt",
+            "sym_x": true
+        }),
+        at,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(dab["painted_texels"].as_u64().unwrap() > 50);
+
+    let node_idx = ed.graph.nodes.iter().position(|n| n.name == name).unwrap();
+    let mesh = &ed.graph.meshes[ed.graph.nodes[node_idx].mesh];
+    let uv0 = mesh.uvs.as_ref().unwrap()[0];
+    let sample = editor_tool(
+        &mut ed,
+        "paint_sample",
+        &json!({"node": name, "uv": [uv0.x, uv0.y]}),
+        at,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(sample["roughness"].as_f64().unwrap() > 0.0);
+
+    let mat = &ed.graph.materials[ed.graph.nodes[node_idx].material as usize];
+    assert!(mat.base_tex.is_some() && mat.mr_tex.is_some() && mat.normal_tex.is_some());
+
+    // Undo reverts the last dab cleanly.
+    let tex_before_undo = mat.base_tex;
+    assert!(ed.undo());
+    let mat_after = &ed.graph.materials[ed.graph.nodes[node_idx].material as usize];
+    assert_ne!(mat_after.base_tex, tex_before_undo);
+    assert!(ed.redo());
+
+    let cleared = editor_tool(&mut ed, "paint_clear_canvas", &json!({"node": name}), at)
+        .unwrap()
+        .unwrap();
+    assert_eq!(cleared["cleared"], true);
+}

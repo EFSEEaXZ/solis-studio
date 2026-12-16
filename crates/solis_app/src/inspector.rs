@@ -91,6 +91,9 @@ pub struct Actions {
     pub demo: Option<&'static str>,
     pub axis_view: Option<AxisView>,
     pub toggle_ortho: bool,
+    pub set_focal_mm: Option<f32>,
+    pub start_turntable: bool,
+    pub cancel_turntable: bool,
 }
 
 pub fn apply_theme(ctx: &egui::Context) {
@@ -272,6 +275,7 @@ fn tab_strip(ui: &mut egui::Ui, tab: &mut WorkspaceTab) {
 }
 
 /// Draws the right-hand tabbed inspector and floating viewport bar; returns one-shot actions.
+#[allow(clippy::too_many_arguments)]
 pub fn panel(
     ctx: &egui::Context,
     width: f32,
@@ -280,6 +284,8 @@ pub fn panel(
     ed: &mut Editor,
     cr: &mut CreateState,
     ortho: bool,
+    focal_mm: f32,
+    turntable_progress: Option<(u32, u32)>,
 ) -> Actions {
     let mut act = Actions::default();
     viewport_bar(ctx, s, ed, ortho, &mut act);
@@ -353,19 +359,31 @@ pub fn panel(
                         crate::physics_panel::physics_section(ui, ed);
                     }
                     WorkspaceTab::Render => {
-                        settings_sections(ui, width, s, st, ed, &mut act);
+                        settings_sections(
+                            ui,
+                            width,
+                            s,
+                            st,
+                            ed,
+                            focal_mm,
+                            turntable_progress,
+                            &mut act,
+                        );
                     }
                 });
         });
     act
 }
 
+#[allow(clippy::too_many_arguments)]
 fn settings_sections(
     ui: &mut egui::Ui,
     width: f32,
     s: &mut Settings,
     st: &Stats,
     ed: &mut Editor,
+    focal_mm: f32,
+    turntable_progress: Option<(u32, u32)>,
     act: &mut Actions,
 ) {
     header(ui, "RENDER");
@@ -420,6 +438,10 @@ fn settings_sections(
         );
     });
     light_presets(ui, s, ed);
+    let r2 = crate::render_panel::render2_sections(ui, ed, focal_mm, turntable_progress);
+    act.set_focal_mm = r2.set_focal_mm;
+    act.start_turntable = r2.start_turntable;
+    act.cancel_turntable = r2.cancel_turntable;
     header(ui, "DENOISER");
     ui.checkbox(&mut s.denoise, "A-Trous (viewport)");
     ui.add_enabled_ui(s.denoise, |ui| {

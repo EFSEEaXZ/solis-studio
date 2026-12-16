@@ -8,6 +8,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
@@ -18,6 +19,7 @@ use solis_model::{Blend, Csg, Primitive};
 use crate::editor::model::{blend_from, default_shape, BoolOp, CsgMod};
 use crate::editor::Editor;
 use crate::editor_ops::OriginMode;
+use crate::mcp_security::{BearerAuth, RateLimiter};
 
 pub const DEFAULT_PORT: u16 = 7878;
 
@@ -37,7 +39,12 @@ impl Request {
     }
 }
 
-fn serve(stream: TcpStream, tx: Sender<Request>) -> Result<()> {
+fn serve(
+    stream: TcpStream,
+    tx: Sender<Request>,
+    auth: Arc<BearerAuth>,
+    limiter: Arc<Mutex<RateLimiter>>,
+) -> Result<()> {
     let mut out = stream.try_clone()?;
     for line in BufReader::new(stream).lines() {
         let line = line?;
@@ -46,21 +53,31 @@ fn serve(stream: TcpStream, tx: Sender<Request>) -> Result<()> {
         }
         let reply = match serde_json::from_str::<Value>(&line) {
             Ok(msg) => {
-                let (rtx, rrx) = mpsc::channel();
-                let tool = msg
-                    .get("tool")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                let args = msg.get("args").cloned().unwrap_or(json!({}));
-                tx.send(Request {
-                    tool,
-                    args,
-                    reply: rtx,
-                })
-                .map_err(|_| anyhow!("window closed"))?;
-                rrx.recv()
-                    .unwrap_or_else(|_| json!({"ok": false, "error": "window closed"}))
+                if let Err(err) = auth.verify_json(&msg) {
+                    json!({"ok": false, "error": err})
+                } else if !limiter
+                    .lock()
+                    .map(|mut rl| rl.check_rate_limit())
+                    .unwrap_or(false)
+                {
+                    json!({"ok": false, "error": "rate limit exceeded"})
+                } else {
+                    let (rtx, rrx) = mpsc::channel();
+                    let tool = msg
+                        .get("tool")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let args = msg.get("args").cloned().unwrap_or(json!({}));
+                    tx.send(Request {
+                        tool,
+                        args,
+                        reply: rtx,
+                    })
+                    .map_err(|_| anyhow!("window closed"))?;
+                    rrx.recv()
+                        .unwrap_or_else(|_| json!({"ok": false, "error": "window closed"}))
+                }
             }
             Err(e) => json!({"ok": false, "error": format!("bad request: {e}")}),
         };
@@ -71,17 +88,22 @@ fn serve(stream: TcpStream, tx: Sender<Request>) -> Result<()> {
 }
 
 /// Binds 127.0.0.1:`port` (0 = any free port) and serves connections on background threads.
+/// Enforces optional bearer auth (`SOLIS_LIVE_TOKEN`) and token-bucket rate limiting (`SOLIS_RATE_LIMIT`).
 /// Returns the request channel and the bound port.
 pub fn spawn_listener(port: u16) -> Result<(Receiver<Request>, u16)> {
     let listener = TcpListener::bind(("127.0.0.1", port))
         .with_context(|| format!("cannot bind 127.0.0.1:{port}"))?;
     let port = listener.local_addr()?.port();
     let (tx, rx) = mpsc::channel();
+    let auth = Arc::new(BearerAuth::from_env("SOLIS_LIVE_TOKEN"));
+    let limiter = Arc::new(Mutex::new(RateLimiter::from_env()));
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let tx = tx.clone();
+            let auth = Arc::clone(&auth);
+            let limiter = Arc::clone(&limiter);
             std::thread::spawn(move || {
-                if let Err(e) = serve(stream, tx) {
+                if let Err(e) = serve(stream, tx, auth, limiter) {
                     eprintln!("live: connection closed: {e:#}");
                 }
             });
@@ -540,6 +562,7 @@ pub fn editor_tool(ed: &mut Editor, tool: &str, args: &Value, at: Vec3) -> Optio
                 .or_else(|| crate::live_prefab::prefab_tool(ed, tool, args))
                 .or_else(|| crate::live_world::world_tool(ed, tool, args))
                 .or_else(|| crate::live_poly::poly_tool(ed, tool, args, at))
+                .or_else(|| crate::live_render::render_tool(ed, tool, args))
         }
     })
 }

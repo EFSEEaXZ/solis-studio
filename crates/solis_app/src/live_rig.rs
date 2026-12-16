@@ -620,63 +620,59 @@ pub fn rig_tool(ed: &mut Editor, tool: &str, args: &Value) -> Option<Result<Valu
     })
 }
 
-fn tool(name: &str, description: &str, required: &[&str], props: Value) -> Value {
-    json!({"name": name, "description": description,
-        "inputSchema": {"type": "object", "required": required, "properties": props}})
-}
-
 /// JSON schemas for the live Rigging & Animation MCP tools.
 pub fn rig_schemas(node: &Value) -> Vec<Value> {
+    use crate::mcp::obj_schema;
     vec![
-        tool(
-            "auto_rig",
-            "Fit a skeleton preset (humanoid, quadruped, chain) to a mesh's geometry and proportions and generate starter clips (Idle, Walk, Wave). One undo step.",
-            &["node"],
-            json!({
+        json!({
+            "name": "auto_rig",
+            "description": "Fit a skeleton preset (humanoid, quadruped, chain) to a mesh's geometry and proportions and generate starter clips (Idle, Walk, Wave). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
                 "node": node,
                 "preset": {"type": "string", "enum": ["humanoid", "quadruped", "chain"], "default": "humanoid"}
-            }),
-        ),
-        tool(
-            "move_rig_joint",
-            "Move a skeleton joint in rest space (clears outdated skin weights). One undo step.",
-            &["node", "joint", "position"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "move_rig_joint",
+            "description": "Move a skeleton joint in rest space (clears outdated skin weights). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "joint", "position"], json!({
                 "node": node,
                 "joint": {"type": ["string", "integer"]},
                 "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
                 "move_children": {"type": "boolean", "default": false}
-            }),
-        ),
-        tool(
-            "skin_mesh",
-            "Compute game-ready bone-heat skinning weights (up to 4 joints per vertex, sum = 1.0, BVH line-of-sight + Laplacian diffusion). One undo step.",
-            &["node"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "skin_mesh",
+            "description": "Compute game-ready bone-heat skinning weights (up to 4 joints per vertex, sum = 1.0, BVH line-of-sight + Laplacian diffusion). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
                 "node": node,
                 "heat_iterations": {"type": "integer", "default": 64},
                 "blend_radius_ratio": {"type": "number", "default": 0.045},
                 "falloff_sharpness": {"type": "number", "default": 1.5},
                 "max_influences": {"type": "integer", "default": 4}
-            }),
-        ),
-        tool(
-            "create_anim_clip",
-            "Create a new custom or starter (idle, walk, wave) animation clip on a rigged node. One undo step.",
-            &["node"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "create_anim_clip",
+            "description": "Create a new custom or starter (idle, walk, wave) animation clip on a rigged node. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
                 "node": node,
                 "name": {"type": "string"},
                 "preset": {"type": ["string", "null"], "enum": ["idle", "walk", "wave", null]},
                 "duration": {"type": "number", "default": 1.0},
                 "looping": {"type": "boolean", "default": true}
-            }),
-        ),
-        tool(
-            "set_keyframe",
-            "Insert or replace a keyframe on a joint channel (translation [x,y,z], rotation [x,y,z,w] or Euler deg [rx,ry,rz], scale [x,y,z]). One undo step.",
-            &["node", "clip", "joint", "target", "time", "value"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "set_keyframe",
+            "description": "Insert or replace a keyframe on a joint channel (translation [x,y,z], rotation [x,y,z,w] or Euler deg [rx,ry,rz], scale [x,y,z]). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "clip", "joint", "target", "time", "value"], json!({
                 "node": node,
                 "clip": {"type": ["string", "integer"]},
                 "joint": {"type": ["string", "integer"]},
@@ -684,82 +680,82 @@ pub fn rig_schemas(node: &Value) -> Vec<Value> {
                 "time": {"type": "number"},
                 "value": {"type": "array", "items": {"type": "number"}},
                 "interpolation": {"type": "string", "enum": ["linear", "cubic", "step"], "default": "linear"}
-            }),
-        ),
-        tool(
-            "edit_bone",
-            "Add, remove or symmetrize (L->R) custom bones on a rigged skeleton. One undo step.",
-            &["node", "action"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "edit_bone",
+            "description": "Add, remove or symmetrize (L->R) custom bones on a rigged skeleton. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "action"], json!({
                 "node": node,
                 "action": {"type": "string", "enum": ["add", "remove", "symmetrize"]},
                 "parent": {"type": ["string", "integer", "null"]},
                 "name": {"type": "string"},
                 "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
                 "joint": {"type": ["string", "integer"]}
-            }),
-        ),
-        tool(
-            "pose_joint",
-            "Pose a bone interactively via FK (delta_pos, rotation_deg, scale) or 2-Bone IK (`use_ik: true`). One undo step.",
-            &["node", "joint"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "pose_joint",
+            "description": "Pose a bone interactively via FK (delta_pos, rotation_deg, scale) or 2-Bone IK (`use_ik: true`). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "joint"], json!({
                 "node": node,
                 "joint": {"type": ["string", "integer"]},
                 "delta_pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
                 "rotation_deg": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
                 "scale": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
                 "use_ik": {"type": "boolean", "default": false}
-            }),
-        ),
-        tool(
-            "key_pose",
-            "Insert keyframes from the current pose at the current playhead time for specified (or all modified) bones. One undo step.",
-            &["node"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "key_pose",
+            "description": "Insert keyframes from the current pose at the current playhead time for specified (or all modified) bones. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
                 "node": node,
                 "joints": {"type": "array", "items": {"type": ["string", "integer"]}},
                 "interpolation": {"type": "string", "enum": ["linear", "cubic", "step"]}
-            }),
-        ),
-        tool(
-            "delete_keyframe",
-            "Delete keyframes near `time` on one joint (or all joints when omitted). One undo step.",
-            &["node", "time"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "delete_keyframe",
+            "description": "Delete keyframes near `time` on one joint (or all joints when omitted). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "time"], json!({
                 "node": node,
                 "joint": {"type": ["string", "integer", "null"]},
                 "time": {"type": "number"},
                 "tol": {"type": "number", "default": 0.02}
-            }),
-        ),
-        tool(
-            "mirror_pose_or_clip",
-            "Mirror the current pose or a full animation clip across X = 0 (L <-> R). One undo step.",
-            &["node"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "mirror_pose_or_clip",
+            "description": "Mirror the current pose or a full animation clip across X = 0 (L <-> R). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
                 "node": node,
                 "mode": {"type": "string", "enum": ["pose", "clip"], "default": "pose"},
                 "clip": {"type": ["string", "integer", "null"]}
-            }),
-        ),
-        tool(
-            "blend_clips",
-            "Bake a smooth crossfade transition clip blending `from` into `to` over `duration` seconds. One undo step.",
-            &["node", "from", "to"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "blend_clips",
+            "description": "Bake a smooth crossfade transition clip blending `from` into `to` over `duration` seconds. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "from", "to"], json!({
                 "node": node,
                 "from": {"type": ["string", "integer"]},
                 "to": {"type": ["string", "integer"]},
                 "name": {"type": "string"},
                 "duration": {"type": "number", "default": 0.4}
-            }),
-        ),
-        tool(
-            "paint_skin_weights",
-            "Paint or smooth bone skin weights inside a local-space sphere (`add`, `sub`, `smooth`, optional `sym_x`). One undo step.",
-            &["node", "joint", "center"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "paint_skin_weights",
+            "description": "Paint or smooth bone skin weights inside a local-space sphere (`add`, `sub`, `smooth`, optional `sym_x`). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "joint", "center"], json!({
                 "node": node,
                 "joint": {"type": ["string", "integer"]},
                 "center": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
@@ -767,41 +763,41 @@ pub fn rig_schemas(node: &Value) -> Vec<Value> {
                 "strength": {"type": "number", "default": 0.5},
                 "mode": {"type": "string", "enum": ["add", "sub", "smooth"], "default": "add"},
                 "sym_x": {"type": "boolean", "default": false}
-            }),
-        ),
-        tool(
-            "set_rig_ui",
-            "Switch interactive rig viewport mode (`object`, `pose`, `rest`, `weight`), toggle Timeline window or select a bone.",
-            &[],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "set_rig_ui",
+            "description": "Switch interactive rig viewport mode (`object`, `pose`, `rest`, `weight`), toggle Timeline window or select a bone.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&[], json!({
                 "mode": {"type": "string", "enum": ["object", "pose", "rest", "weight"]},
                 "timeline_open": {"type": "boolean"},
                 "show_skeleton": {"type": "boolean"},
                 "joint": {"type": ["string", "integer", "null"]}
-            }),
-        ),
-        tool(
-            "set_anim_time",
-            "Evaluate and deform a skinned node at a given animation time (and optionally switch clip, skin_mode lbs/dqs, or live playback). One undo step.",
-            &["node"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "set_anim_time",
+            "description": "Evaluate and deform a skinned node at a given animation time (and optionally switch clip, skin_mode lbs/dqs, or live playback). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
                 "node": node,
                 "clip": {"type": ["string", "integer", "null"]},
                 "time": {"type": "number", "default": 0.0},
                 "skin_mode": {"type": ["string", "null"], "enum": ["lbs", "dqs", null]},
                 "playing": {"type": ["boolean", "null"]}
-            }),
-        ),
-        tool(
-            "export_animated_glb",
-            "Export a rigged, skinned and animated glTF 2.0 .glb with JOINTS_0, WEIGHTS_0, skins (inverseBindMatrices) and animations.",
-            &["node", "path"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "export_animated_glb",
+            "description": "Export a rigged, skinned and animated glTF 2.0 .glb with JOINTS_0, WEIGHTS_0, skins (inverseBindMatrices) and animations.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "path"], json!({
                 "node": node,
                 "path": {"type": "string"},
                 "aspect": {"type": "number", "default": 1.7777778}
-            }),
-        ),
+            }))
+        }),
     ]
 }
 

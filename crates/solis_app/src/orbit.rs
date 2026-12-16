@@ -42,6 +42,22 @@ pub struct Orbit {
 const PITCH_LIMIT: f32 = 1.54;
 const ROTATE_SPEED: f32 = 0.005;
 
+/// Standard 35mm full-frame (24mm sensor height) focal length presets.
+pub const LENS_PRESETS_MM: [f32; 5] = [24.0, 35.0, 50.0, 85.0, 135.0];
+
+/// Converts a 35mm full-frame focal length (mm) to vertical field of view (degrees).
+pub fn focal_mm_to_vfov(mm: f32) -> f32 {
+    (2.0 * (12.0 / mm.clamp(8.0, 400.0)).atan())
+        .to_degrees()
+        .clamp(3.0, 130.0)
+}
+
+/// Converts vertical field of view (degrees) to 35mm full-frame focal length (mm).
+pub fn vfov_to_focal_mm(vfov_deg: f32) -> f32 {
+    let t = (vfov_deg.clamp(3.0, 130.0).to_radians() * 0.5).tan();
+    (12.0 / t.max(1e-4)).clamp(8.0, 400.0)
+}
+
 impl Orbit {
     pub fn from_camera(cam: &Camera) -> Self {
         let d = cam.position - cam.target;

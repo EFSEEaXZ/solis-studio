@@ -147,6 +147,7 @@ pub fn fluid_schemas() -> Vec<Value> {
     let v3 = json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3});
     vec![json!({"name": "add_fluid_emitter",
         "description": "Add a GPU MLS-MPM fluid source node (one undo step). type block: fills a box of `size` m centred at `position` at Play (dam break); type nozzle: a disk of `radius` m at `position` emitting `rate` particles/s with `velocity` m/s. material: water | viscous (honey) | sand. resolution: preview (64 cells, live) | final (128 cells). The domain (domain_min / domain_max, world m) defaults to the existing fluid's or a box around the source down to y = -0.07; static rigid bodies (plane / sphere / box / auto as box) are colliders. Simulate with play_physics / step_physics; reset_physics restores.",
+        "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
         "inputSchema": {"type": "object", "required": [], "properties": {
             "type": {"type": "string", "enum": ["block", "nozzle"]},
             "material": {"type": "string", "enum": ["water", "viscous", "sand"]},

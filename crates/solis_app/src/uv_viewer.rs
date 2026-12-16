@@ -132,6 +132,7 @@ enum TexEntry<'a> {
     Checker,
     Ref(&'a Texture),
     Owned(Texture),
+    PaintChannel(usize, u8),
 }
 
 fn checker_texture() -> Texture {
@@ -224,6 +225,24 @@ fn collect_entries(ed: &Editor) -> Vec<(String, TexEntry<'_>)> {
             list.push(("Smart: Normal".to_owned(), TexEntry::Ref(&pbr.normal)));
             list.push(("Smart: AO".to_owned(), TexEntry::Ref(&pbr.ao)));
         }
+        if ed.tex_paint.canvases.contains_key(&mesh_slot) {
+            list.push((
+                "Paint: BaseColor".to_owned(),
+                TexEntry::PaintChannel(mesh_slot, 0),
+            ));
+            list.push((
+                "Paint: Metallic".to_owned(),
+                TexEntry::PaintChannel(mesh_slot, 1),
+            ));
+            list.push((
+                "Paint: Roughness".to_owned(),
+                TexEntry::PaintChannel(mesh_slot, 2),
+            ));
+            list.push((
+                "Paint: Height".to_owned(),
+                TexEntry::PaintChannel(mesh_slot, 3),
+            ));
+        }
         for (&(ms, li), mask) in &ed.smart_tex.paint_masks {
             if ms == mesh_slot {
                 let mut rgba = Vec::with_capacity(mask.data.len() * 4);
@@ -274,6 +293,39 @@ pub fn draw_window(ctx: &egui::Context, ed: &mut Editor) {
             TexEntry::Checker => checker_texture(),
             TexEntry::Ref(t) => (*t).clone(),
             TexEntry::Owned(t) => t.clone(),
+            TexEntry::PaintChannel(slot, ch) => ed
+                .tex_paint
+                .canvases
+                .get(slot)
+                .map(|c| match ch {
+                    0 => Texture {
+                        name: "paint_albedo".to_owned(),
+                        width: c.width,
+                        height: c.height,
+                        srgb: true,
+                        rgba8: c.albedo.clone(),
+                    },
+                    1..=3 => {
+                        let src = match ch {
+                            1 => &c.metallic,
+                            2 => &c.roughness,
+                            _ => &c.height_map,
+                        };
+                        let mut rgba = Vec::with_capacity(src.len() * 4);
+                        for &v in src {
+                            rgba.extend_from_slice(&[v, v, v, 255]);
+                        }
+                        Texture {
+                            name: format!("paint_ch_{ch}"),
+                            width: c.width,
+                            height: c.height,
+                            srgb: false,
+                            rgba8: rgba,
+                        }
+                    }
+                    _ => checker_texture(),
+                })
+                .unwrap_or_else(checker_texture),
         };
         (labels, lbl.clone(), tex)
     };

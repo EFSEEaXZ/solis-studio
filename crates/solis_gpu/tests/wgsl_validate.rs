@@ -26,6 +26,11 @@ fn blit_shader_is_valid_wgsl() {
 }
 
 #[test]
+fn bloom_shader_is_valid_wgsl() {
+    validate("bloom", solis_gpu::display::BLOOM_SHADER);
+}
+
+#[test]
 fn refit_shader_is_valid_wgsl() {
     validate("refit", solis_gpu::deform::SHADER);
 }

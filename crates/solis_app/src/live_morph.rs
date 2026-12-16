@@ -203,57 +203,53 @@ pub fn morph_tool(ed: &mut Editor, tool: &str, args: &Value) -> Option<Result<Va
     })
 }
 
-fn tool(name: &str, description: &str, required: &[&str], props: Value) -> Value {
-    json!({"name": name, "description": description,
-        "inputSchema": {"type": "object", "required": required, "properties": props}})
-}
-
 pub fn morph_schemas(node: &Value) -> Vec<Value> {
+    use crate::mcp::obj_schema;
     vec![
-        tool(
-            "generate_blendshapes",
-            "Generate 8 UV-seam-welded facial blendshapes (Blink_L, Blink_R, JawOpen, Smile, Frown, BrowsUp, BrowsAngry, MouthO) on a rigged character. One undo step.",
-            &["node"],
-            json!({"node": node}),
-        ),
-        tool(
-            "set_morph_weights",
-            "Set facial morph target weights (by name map or array or emotion preset) and optionally keyframe them into a clip's `weights` track. One undo step.",
-            &["node"],
-            json!({
+        json!({
+            "name": "generate_blendshapes",
+            "description": "Generate 8 UV-seam-welded facial blendshapes (Blink_L, Blink_R, JawOpen, Smile, Frown, BrowsUp, BrowsAngry, MouthO) on a rigged character. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({"node": node}))
+        }),
+        json!({
+            "name": "set_morph_weights",
+            "description": "Set facial morph target weights (by name map or array or emotion preset) and optionally keyframe them into a clip's `weights` track. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
                 "node": node,
                 "weights": {"type": ["object", "array"]},
                 "preset": {"type": "string", "enum": ["neutral", "smile", "talk", "angry", "blink"]},
                 "clear_others": {"type": "boolean", "default": false},
                 "clip": {"type": ["string", "integer"]},
                 "time": {"type": "number", "default": 0.0}
-            }),
-        ),
-        tool(
-            "import_glb_animations",
-            "Import skeleton and animation clips from an external .glb/.gltf (Mixamo, VRM, Unity, glTF).",
-            &["path"],
-            json!({"path": {"type": "string"}}),
-        ),
-        tool(
-            "retarget_animation",
-            "Retarget an imported .glb animation clip onto a rigged character with rest-pose-invariant rotation transfer, hip-height translation scaling and Foot-Locking. One undo step.",
-            &["node"],
-            json!({
+            }))
+        }),
+        json!({
+            "name": "import_glb_animations",
+            "description": "Import skeleton and animation clips from an external .glb/.gltf (Mixamo, VRM, Unity, glTF).",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["path"], json!({"path": {"type": "string"}}))
+        }),
+        json!({
+            "name": "retarget_animation",
+            "description": "Retarget an imported .glb animation clip onto a rigged character with rest-pose-invariant rotation transfer, hip-height translation scaling and Foot-Locking. One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
                 "node": node,
                 "clip": {"type": "string"},
                 "name": {"type": "string"},
                 "foot_lock": {"type": "boolean", "default": true},
                 "ground_y": {"type": "number", "default": 0.0},
                 "bone_map": {"type": "object"}
-            }),
-        ),
-        tool(
-            "export_character_glb",
-            "Export a character .glb with morph targets, morph weight animations, PBR textures, skin, sockets and -colonly colliders.",
-            &["node", "path"],
-            json!({"node": node, "path": {"type": "string"}}),
-        ),
+            }))
+        }),
+        json!({
+            "name": "export_character_glb",
+            "description": "Export a character .glb with morph targets, morph weight animations, PBR textures, skin, sockets and -colonly colliders.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node", "path"], json!({"node": node, "path": {"type": "string"}}))
+        }),
     ]
 }
 

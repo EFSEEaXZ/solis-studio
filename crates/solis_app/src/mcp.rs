@@ -15,6 +15,7 @@ use crate::cli::{HeadlessOpts, RenderOpts};
 use crate::diff_cmd::compare_files;
 use crate::headless::render;
 use crate::mcp_live::{is_live_tool, live_reply, live_tools, LiveClient};
+use crate::mcp_security::{BearerAuth, RateLimiter};
 use crate::scenes::load_scene_for;
 
 const PROTOCOLS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -37,11 +38,18 @@ pub fn run(live: Option<u16>) -> Result<()> {
     Ok(())
 }
 
-#[derive(Default)]
 pub struct Server {
     gpu: Option<GpuContext>,
     /// Forwards the live Studio tools to an open window (`solis mcp --live`).
     live: Option<LiveClient>,
+    auth: BearerAuth,
+    rate_limiter: RateLimiter,
+}
+
+impl Default for Server {
+    fn default() -> Self {
+        Self::with_live(None)
+    }
 }
 
 fn rpc_error(id: Value, code: i64, message: &str) -> Value {
@@ -59,6 +67,8 @@ impl Server {
         Self {
             gpu: None,
             live: port.map(LiveClient::new),
+            auth: BearerAuth::from_env("SOLIS_MCP_TOKEN"),
+            rate_limiter: RateLimiter::from_env(),
         }
     }
 
@@ -75,6 +85,17 @@ impl Server {
         let id = msg.get("id").cloned();
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
+        if method.starts_with("notifications/") {
+            return None;
+        }
+        if method == "tools/call" {
+            if let Err(err) = self.auth.verify_json(msg) {
+                return id.map(|i| rpc_error(i, -32001, err));
+            }
+            if !self.rate_limiter.check_rate_limit() {
+                return id.map(|i| rpc_error(i, -32029, "rate limit exceeded"));
+            }
+        }
         let result = match method {
             "initialize" => Ok(initialize(&params)),
             "ping" => Ok(json!({})),
@@ -86,7 +107,6 @@ impl Server {
                 Ok(json!({"tools": list}))
             }
             "tools/call" => Ok(self.call(&params)),
-            m if m.starts_with("notifications/") => return None,
             _ => Err("method not found"),
         };
         let id = id?;
@@ -160,12 +180,17 @@ fn initialize(params: &Value) -> Value {
     })
 }
 
-fn tools() -> Value {
+pub(crate) fn obj_schema(required: &[&str], props: Value) -> Value {
+    json!({"type": "object", "required": required, "properties": props})
+}
+
+pub(crate) fn tools() -> Value {
     let vec3 = json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3});
     json!([
         {
             "name": "render",
             "description": "Path-trace a glTF/.glb scene (or 'cornell') to a PNG and return JSON metrics.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
             "inputSchema": {"type": "object", "required": ["scene", "output"], "properties": {
                 "scene": {"type": "string", "description": "Path to .glb/.gltf or 'cornell'"},
                 "output": {"type": "string", "description": "PNG path; stats go next to it as .json"},
@@ -186,12 +211,14 @@ fn tools() -> Value {
         {
             "name": "scene_info",
             "description": "Triangles, meshes, materials, emitters, camera and bounds of a scene.",
+            "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
             "inputSchema": {"type": "object", "required": ["scene"],
                 "properties": {"scene": {"type": "string"}}}
         },
         {
             "name": "diff",
             "description": "PSNR, RMSE and energy ratio of two same-size PNGs (a = ours, b = reference).",
+            "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
             "inputSchema": {"type": "object", "required": ["a", "b"],
                 "properties": {"a": {"type": "string"}, "b": {"type": "string"}}}
         }

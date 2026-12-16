@@ -181,31 +181,43 @@ pub fn physics_tool(ed: &mut Editor, tool: &str, args: &Value) -> Option<Result<
     })
 }
 
-fn tool(name: &str, description: &str, required: &[&str], props: Value) -> Value {
-    json!({"name": name, "description": description,
-        "inputSchema": {"type": "object", "required": required, "properties": props}})
-}
-
 /// Schemas of the live physics tools.
 pub fn physics_schemas(node: &Value) -> Vec<Value> {
+    use crate::mcp::obj_schema;
     let mut v = vec![
-        tool("add_physics_body", "Make a node a rigid body (one undo step). type: dynamic | static | none; collider: auto (convex hull) | box | sphere | plane; mass in kg (0 = density x volume). Optional fracture {on_impact, count, seed, threshold (N s)}.", &["node"], json!({
-            "node": node, "type": {"type": "string", "enum": ["dynamic", "static", "none"]},
-            "collider": {"type": "string", "enum": ["auto", "box", "sphere", "plane"]},
-            "mass": {"type": "number"}, "friction": {"type": "number"}, "restitution": {"type": "number"},
-            "fracture": {"type": "object"}})),
-        tool("fracture_node", "Split a node into `count` Voronoi shards now (outer + cut-face nodes with dynamic bodies). One undo step.", &["node"], json!({
-            "node": node, "count": {"type": "integer", "default": 24}, "seed": {"type": "integer", "default": 1}})),
-        tool("step_physics", "Advance the simulation (rigid bodies, cloth, soft bodies, fluids) by n fixed 1/120 s steps (starts it paused if stopped).", &[], json!({
-            "n": {"type": "integer", "default": 1}})),
-        tool("reset_physics", "Reset the simulation: exact pre-play transforms and cloth / soft body shapes, shards and fluid particles removed.", &[], json!({})),
-        tool("play_physics", "Play (true) or pause (false) the live simulation.", &[], json!({
-            "play": {"type": "boolean", "default": true}})),
-        tool("set_physics_world", "Configure global gravity, substeps, cloth substeps and wind field.", &[], json!({
-            "gravity": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
-            "substeps": {"type": "integer"}, "cloth_substeps": {"type": "integer"},
-            "wind_direction": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
-            "wind_strength": {"type": "number"}, "wind_turbulence": {"type": "number"}})),
+        json!({"name": "add_physics_body",
+            "description": "Make a node a rigid body (one undo step). type: dynamic | static | none; collider: auto (convex hull) | box | sphere | plane; mass in kg (0 = density x volume). Optional fracture {on_impact, count, seed, threshold (N s)}.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
+                "node": node, "type": {"type": "string", "enum": ["dynamic", "static", "none"]},
+                "collider": {"type": "string", "enum": ["auto", "box", "sphere", "plane"]},
+                "mass": {"type": "number"}, "friction": {"type": "number"}, "restitution": {"type": "number"},
+                "fracture": {"type": "object"}}))}),
+        json!({"name": "fracture_node",
+            "description": "Split a node into `count` Voronoi shards now (outer + cut-face nodes with dynamic bodies). One undo step.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&["node"], json!({
+                "node": node, "count": {"type": "integer", "default": 24}, "seed": {"type": "integer", "default": 1}}))}),
+        json!({"name": "step_physics",
+            "description": "Advance the simulation (rigid bodies, cloth, soft bodies, fluids) by n fixed 1/120 s steps (starts it paused if stopped).",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+            "inputSchema": obj_schema(&[], json!({"n": {"type": "integer", "default": 1}}))}),
+        json!({"name": "reset_physics",
+            "description": "Reset the simulation: exact pre-play transforms and cloth / soft body shapes, shards and fluid particles removed.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&[], json!({}))}),
+        json!({"name": "play_physics",
+            "description": "Play (true) or pause (false) the live simulation.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&[], json!({"play": {"type": "boolean", "default": true}}))}),
+        json!({"name": "set_physics_world",
+            "description": "Configure global gravity, substeps, cloth substeps and wind field.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "inputSchema": obj_schema(&[], json!({
+                "gravity": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "substeps": {"type": "integer"}, "cloth_substeps": {"type": "integer"},
+                "wind_direction": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "wind_strength": {"type": "number"}, "wind_turbulence": {"type": "number"}}))}),
     ];
     v.extend(crate::live_cloth::cloth_schemas(node));
     v.extend(crate::live_fluid::fluid_schemas());

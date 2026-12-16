@@ -51,6 +51,27 @@ impl State {
                     return;
                 }
                 let view = self.view();
+                if self.editor.render2.pick_focus_mode {
+                    if let Some(dist) = self.editor.raycast_focus_distance(&view, c) {
+                        self.editor.render2.dof_focus_dist = dist;
+                        self.editor.render2.dof_enabled = true;
+                        self.editor.render2.status = Some(format!("focus locked at {dist:.2}m"));
+                    } else {
+                        self.editor.render2.status = Some("no surface under cursor".to_owned());
+                    }
+                    self.editor.render2.pick_focus_mode = false;
+                    return;
+                }
+                if self.editor.tex_paint_active()
+                    && self.editor.paint_pbr_begin(
+                        &view,
+                        c,
+                        self.mods.alt_key(),
+                        self.mods.control_key(),
+                    )
+                {
+                    return;
+                }
                 if self.editor.smart_tex.paint_active
                     && self.editor.paint_mask_at(&view, c, self.mods.control_key())
                 {
@@ -69,6 +90,9 @@ impl State {
                     if self.editor.poly_gizmo_press(&view, c) {
                         return;
                     }
+                    self.press = Some(c);
+                    self.travel = 0.0;
+                } else if self.editor.tex_paint_active() {
                     self.press = Some(c);
                     self.travel = 0.0;
                 } else if self.editor.rig_mode_active() {
@@ -91,6 +115,9 @@ impl State {
             (MouseButton::Left, false) => {
                 if self.painting_mask {
                     self.painting_mask = false;
+                    return;
+                }
+                if self.editor.paint_pbr_end() {
                     return;
                 }
                 if let Some((a, b)) = self.editor.poly.knife_line.take() {
@@ -130,6 +157,8 @@ impl State {
                                 alt && !ctrl,
                                 alt && ctrl,
                             );
+                        } else if self.editor.tex_paint_active() {
+                            // Stay in 3D Texture Paint mode while orbiting around the mesh.
                         } else if self.editor.rig_mode_active() {
                             self.editor.rig_click_bone(&view, c);
                         } else {
@@ -152,6 +181,13 @@ impl State {
             self.editor.paint_mask_at(&view, c, self.mods.control_key());
             self.cursor = Some((x, y));
             return;
+        }
+        if self.editor.tex_paint_active() {
+            let view = self.view();
+            if self.editor.paint_pbr_move(&view, c) {
+                self.cursor = Some((x, y));
+                return;
+            }
         }
         if self.sculpt_move(c) {
             self.cursor = Some((x, y));
@@ -350,6 +386,10 @@ impl State {
                     } else {
                         self.editor.toggle_poly_edit();
                     }
+                } else if self.editor.render2.pick_focus_mode {
+                    self.editor.render2.pick_focus_mode = false;
+                } else if self.editor.tex_paint_active() {
+                    self.editor.set_tex_paint_active(false);
                 } else if self.editor.rig_mode_active() {
                     self.editor
                         .set_rig_mode(crate::editor::rig::RigMode::Object);
