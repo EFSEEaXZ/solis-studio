@@ -63,6 +63,12 @@ impl Default for SculptState {
     }
 }
 
+impl SculptState {
+    pub(super) fn remap_stroke_node(&mut self, map: &[Option<usize>]) {
+        self.stroke_node = self.stroke_node.and_then(|i| map.get(i).copied().flatten());
+    }
+}
+
 fn uniform_scale(t: &Transform) -> f32 {
     let s = t.clamped_scale();
     (s.x + s.y + s.z) / 3.0
@@ -81,6 +87,24 @@ impl Editor {
     /// Selected node when it can be sculpted now.
     pub fn sculpt_target(&self) -> Option<usize> {
         self.selected.filter(|&n| self.is_sculptable(n))
+    }
+
+    /// Clones a sculpt session into a fresh mesh slot (used by `duplicate_selected` so
+    /// sculpting a copy never edits the original volume).
+    pub(crate) fn clone_sculpt_slot(
+        &mut self,
+        src_slot: usize,
+        name: &str,
+        material: u32,
+    ) -> Option<usize> {
+        let vol = self.sculpt.sessions.get(&src_slot)?.vol.clone();
+        let mut s = Sculpt::new(vol);
+        let mesh = s.mesh(name, material);
+        self.graph.meshes.push(mesh);
+        let slot = self.graph.meshes.len() - 1;
+        self.mesh_csg.resize(self.graph.meshes.len(), None);
+        self.sculpt.sessions.insert(slot, s);
+        Some(slot)
     }
 
     /// Volume of every mesh slot that is a sculpt (aligned with `graph.meshes`).

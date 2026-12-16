@@ -77,7 +77,12 @@ impl EmitterState {
 /// Particles emitted during the next frame. They are added at frame start, each placed
 /// upstream of the nozzle by `velocity * t_emit` so that after the frame it sits where a
 /// particle emitted at `t_emit` would be (staggered, no overlap within the frame).
-pub fn nozzle_particles(state: &mut EmitterState, frame_dt: f32, seed: u32) -> Vec<Vec3> {
+pub fn nozzle_particles(
+    cfg: &FluidConfig,
+    state: &mut EmitterState,
+    frame_dt: f32,
+    seed: u32,
+) -> Vec<Vec3> {
     let e = state.emitter;
     state.budget += e.rate.max(0.0) as f64 * frame_dt as f64;
     let n = state.budget.floor();
@@ -85,13 +90,15 @@ pub fn nozzle_particles(state: &mut EmitterState, frame_dt: f32, seed: u32) -> V
     let n = n as u32;
     let dir = e.velocity.try_normalize().unwrap_or(Vec3::Y);
     let (t1, t2) = dir.any_orthonormal_pair();
+    let (lo, hi) = cfg.interior();
     let mut out = Vec::with_capacity(n as usize);
     for k in 0..n {
         let idx = state.emitted.wrapping_add(k);
         let r = e.radius * hash01(seed, idx.wrapping_mul(2)).sqrt();
         let th = std::f32::consts::TAU * hash01(seed, idx.wrapping_mul(2).wrapping_add(1));
         let te = (k as f32 + 0.5) / n as f32 * frame_dt;
-        out.push(e.origin + (t1 * th.cos() + t2 * th.sin()) * r - e.velocity * te);
+        let p = e.origin + (t1 * th.cos() + t2 * th.sin()) * r - e.velocity * te;
+        out.push(p.clamp(lo, hi));
     }
     state.emitted = state.emitted.wrapping_add(n);
     out

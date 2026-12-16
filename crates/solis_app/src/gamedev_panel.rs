@@ -1,5 +1,6 @@
-//! Compact `GAME ASSET` section of the Studio inspector: QEM decimation, LOD chain,
-//! Auto-UV unwrap, GPU Normal/AO/Curvature baking and game-ready `.glb` export.
+//! `GAME ASSET & BAKER` section of the Studio `Bake` tab: 1-click asset pipeline, QEM
+//! decimation, LODs, Auto-UV, UV & Texture Viewer toggle, High->Low GPU Baker with 3D Cage
+//! preview and extra maps (Height, Thickness, BentNormal, Position, ColorID), Colliders and `.glb`.
 
 use std::path::PathBuf;
 
@@ -7,6 +8,7 @@ use egui::{Color32, DragValue, RichText};
 use solis_gamedev::{DecimateConfig, UvConfig};
 use solis_phys::{ColliderKind, DecomposeConfig};
 
+use crate::editor::gamedev::AssetProfile;
 use crate::editor::Editor;
 use crate::outliner::header;
 
@@ -14,7 +16,14 @@ const TEX_SIZES: [u32; 3] = [512, 1024, 2048];
 const DEFAULT_LODS: [usize; 3] = [4000, 1500, 500];
 
 pub fn gamedev_section(ui: &mut egui::Ui, ed: &mut Editor, aspect: f32) {
-    header(ui, "GAME ASSET");
+    header(ui, "GAME ASSET & BAKER");
+    ui.horizontal(|ui| {
+        if ui
+            .toggle_value(&mut ed.gamedev.uv_viewer.open, "UV & Tex Viewer")
+            .on_hover_text("Inspect UV islands, baked maps, Smart PBR channels and painted masks")
+            .clicked()
+        {}
+    });
     let Some(sel) = ed.selected.filter(|&i| i < ed.graph.nodes.len()) else {
         ui.label(
             RichText::new("Select a mesh for retopo, UV & bake")
@@ -45,7 +54,27 @@ pub fn gamedev_section(ui: &mut egui::Ui, ed: &mut Editor, aspect: f32) {
         .color(Color32::from_gray(175)),
     );
 
+    // 0. One-Click Asset Pipeline
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt("asset_profile")
+            .selected_text(ed.gamedev.profile.label())
+            .width(88.0)
+            .show_ui(ui, |ui| {
+                for p in AssetProfile::ALL {
+                    ui.selectable_value(&mut ed.gamedev.profile, p, p.label());
+                }
+            });
+        if ui
+            .button("1-Click Pipeline")
+            .on_hover_text("Decimate + LODs + Auto-UV + GPU Bake + Smart PBR + Colliders + Export")
+            .clicked()
+        {
+            ed.gamedev.pending_pipeline = Some((sel, ed.gamedev.profile, aspect));
+        }
+    });
+
     // 1. QEM Decimation & LODs
+    header(ui, "RETOPO & UV");
     ui.horizontal(|ui| {
         ui.label(RichText::new("Tris").small());
         ui.add(
@@ -119,20 +148,108 @@ pub fn gamedev_section(ui: &mut egui::Ui, ed: &mut Editor, aspect: f32) {
         }
     });
 
-    // 3. GPU Bake Maps
+    // 3. GPU Baker (arbitrary High -> Low, Cage preview, extra maps)
+    header(ui, "GPU BAKER");
+    let hi_label = ed
+        .gamedev
+        .high_node
+        .and_then(|i| ed.graph.nodes.get(i))
+        .map_or("Auto (pre-decimate)", |n| n.name.as_str())
+        .to_owned();
+    let node_names: Vec<(usize, String)> = ed
+        .graph
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (i, n.name.clone()))
+        .collect();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("High").small());
+        egui::ComboBox::from_id_salt("bake_high_src")
+            .selected_text(hi_label)
+            .width((ui.available_width() - 8.0).max(90.0))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut ed.gamedev.high_node, None, "Auto (pre-decimate)");
+                for (i, name) in &node_names {
+                    ui.selectable_value(&mut ed.gamedev.high_node, Some(*i), name);
+                }
+            });
+    });
+
     ui.horizontal(|ui| {
         ui.label(RichText::new("AO").small());
         ui.add(DragValue::new(&mut ed.gamedev.ao_samples).range(8..=256));
-        if ui
-            .add_enabled(has_uv, egui::Button::new("Bake Maps"))
-            .on_hover_text("GPU bake Normal + AO + Curvature from high-poly")
-            .clicked()
-        {
-            ed.gamedev.pending_bake = Some(sel);
-        }
+        ui.label(RichText::new("SS").small());
+        egui::ComboBox::from_id_salt("bake_ss")
+            .selected_text(format!("{}x", ed.gamedev.supersample))
+            .width(42.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut ed.gamedev.supersample, 1, "1x");
+                ui.selectable_value(&mut ed.gamedev.supersample, 2, "2x");
+            });
+        ui.checkbox(&mut ed.gamedev.show_cage, "Cage")
+            .on_hover_text("Draw translucent 3D baking cage around selected mesh");
     });
 
+    egui::CollapsingHeader::new("Ray & Extra Maps")
+        .default_open(false)
+        .show(ui, |ui| {
+            egui::Grid::new("bake_rays")
+                .num_columns(2)
+                .spacing([6.0, 2.0])
+                .show(ui, |ui| {
+                    ui.label(RichText::new("Cage (0=auto)").small());
+                    ui.add(
+                        DragValue::new(&mut ed.gamedev.cage_offset)
+                            .speed(0.001)
+                            .range(0.0..=2.0)
+                            .max_decimals(4),
+                    );
+                    ui.end_row();
+                    ui.label(RichText::new("Max Ray").small());
+                    ui.add(
+                        DragValue::new(&mut ed.gamedev.max_ray_dist)
+                            .speed(0.001)
+                            .range(0.0..=5.0)
+                            .max_decimals(4),
+                    );
+                    ui.end_row();
+                    ui.label(RichText::new("AO Radius").small());
+                    ui.add(
+                        DragValue::new(&mut ed.gamedev.ao_radius)
+                            .speed(0.005)
+                            .range(0.0..=10.0)
+                            .max_decimals(3),
+                    );
+                    ui.end_row();
+                    ui.label(RichText::new("Curv Str").small());
+                    ui.add(
+                        DragValue::new(&mut ed.gamedev.curvature_strength)
+                            .speed(0.005)
+                            .range(0.0..=5.0)
+                            .max_decimals(3),
+                    );
+                    ui.end_row();
+                });
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut ed.gamedev.bake_height, "Height");
+                ui.checkbox(&mut ed.gamedev.bake_thickness, "Thick");
+                ui.checkbox(&mut ed.gamedev.bake_bent_normal, "BentN");
+                ui.checkbox(&mut ed.gamedev.bake_position, "Pos");
+                ui.checkbox(&mut ed.gamedev.bake_color_id, "ColorID");
+            });
+        });
+
+    if ui
+        .add_enabled(has_uv, egui::Button::new("Bake Maps"))
+        .on_hover_text("GPU bake Normal + AO + Curvature + selected extra maps")
+        .clicked()
+    {
+        ed.gamedev.pending_bake = Some(sel);
+    }
+
     // 4. Game Colliders (-colonly)
+    header(ui, "COLLIDERS & GLB");
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt("gamedev_col_kind")
             .selected_text(ed.gamedev.collider_kind.label())

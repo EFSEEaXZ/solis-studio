@@ -30,6 +30,9 @@ pub struct FileV1 {
     pub textures: Vec<TextureV1>,
     pub meshes: Vec<MeshV1>,
     pub nodes: Vec<NodeV1>,
+    /// Version 6: hair grooms, rigs, Smart Material stacks, colliders, world & physics world.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v6: Option<super::v6::ExtrasV6>,
 }
 
 /// Orbit camera: target, distance and angles (yaw around +Y, pitch), vertical fov.

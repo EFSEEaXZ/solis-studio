@@ -2,6 +2,8 @@
 //! that share a gesture id (one mouse drag, one slider drag) collapse into one step.
 //! Meshes are not stored: they are append-only, so restoring nodes keeps every index valid.
 
+use glam::Vec3;
+
 use crate::graph::{Node, SceneGraph};
 use crate::scene::Material;
 
@@ -9,6 +11,7 @@ use crate::scene::Material;
 pub struct EditState {
     pub nodes: Vec<Node>,
     pub materials: Vec<Material>,
+    pub environment: Vec3,
 }
 
 impl SceneGraph {
@@ -16,6 +19,7 @@ impl SceneGraph {
         EditState {
             nodes: self.nodes.clone(),
             materials: self.materials.clone(),
+            environment: self.environment,
         }
     }
 
@@ -24,6 +28,7 @@ impl SceneGraph {
         EditState {
             nodes: std::mem::replace(&mut self.nodes, s.nodes),
             materials: std::mem::replace(&mut self.materials, s.materials),
+            environment: std::mem::replace(&mut self.environment, s.environment),
         }
     }
 }

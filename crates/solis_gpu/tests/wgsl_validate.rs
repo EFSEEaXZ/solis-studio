@@ -29,3 +29,8 @@ fn blit_shader_is_valid_wgsl() {
 fn refit_shader_is_valid_wgsl() {
     validate("refit", solis_gpu::deform::SHADER);
 }
+
+#[test]
+fn denoise_shader_is_valid_wgsl() {
+    validate("denoise", solis_gpu::denoise::SHADER);
+}

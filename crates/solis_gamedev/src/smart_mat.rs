@@ -74,6 +74,24 @@ pub enum BlendMode {
 }
 
 impl BlendMode {
+    pub const ALL: [Self; 5] = [
+        Self::Normal,
+        Self::Multiply,
+        Self::Add,
+        Self::Overlay,
+        Self::Screen,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "Normal",
+            Self::Multiply => "Multiply",
+            Self::Add => "Add",
+            Self::Overlay => "Overlay",
+            Self::Screen => "Screen",
+        }
+    }
+
     pub fn gpu_id(self) -> u32 {
         match self {
             Self::Normal => 0,
@@ -99,6 +117,28 @@ pub enum NoiseKind {
 }
 
 impl NoiseKind {
+    pub const ALL: [Self; 7] = [
+        Self::Fbm,
+        Self::Perlin,
+        Self::Worley,
+        Self::Voronoi,
+        Self::Grunge,
+        Self::WoodGrain,
+        Self::Pores,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fbm => "FBM",
+            Self::Perlin => "Perlin",
+            Self::Worley => "Worley",
+            Self::Voronoi => "Voronoi",
+            Self::Grunge => "Grunge",
+            Self::WoodGrain => "Wood Grain",
+            Self::Pores => "Pores",
+        }
+    }
+
     pub fn gpu_id(self) -> u32 {
         match self {
             Self::Fbm => 0,
@@ -124,6 +164,24 @@ pub enum MaskKind {
 }
 
 impl MaskKind {
+    pub const ALL: [Self; 5] = [
+        Self::Constant,
+        Self::CavityDirt,
+        Self::EdgeWear,
+        Self::TopDownSlope,
+        Self::HeightGrunge,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Constant => "Constant / Paint",
+            Self::CavityDirt => "Cavity / Dirt",
+            Self::EdgeWear => "Edge Wear",
+            Self::TopDownSlope => "Top-Down Slope",
+            Self::HeightGrunge => "Height Grunge",
+        }
+    }
+
     pub fn gpu_id(self) -> u32 {
         match self {
             Self::Constant => 0,

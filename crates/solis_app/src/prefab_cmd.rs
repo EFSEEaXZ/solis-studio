@@ -466,6 +466,25 @@ pub fn run(opts: &RenderOpts, p: &PrefabAssetOpts) -> Result<()> {
     if let Some(sheet_png) = &p.contact_sheet {
         render_phases_sheet(&ctx, &mut ed, mesh_idx, opts, p.samples, sheet_png)?;
     }
+    if let Some(posed_path) = &p.posed_glb {
+        let atk_ci = asset_ref.clips.iter().position(|c| c.name == "AttackSlash");
+        if let Some(ci) = atk_ci {
+            let dur = asset_ref.clips[ci].duration;
+            let _ = ed.set_rig_time(
+                mesh_idx,
+                Some(ci),
+                dur * 0.48,
+                Some(SkinMode::DualQuaternion),
+                None,
+            );
+        }
+        if let Some(parent) = posed_path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        let aspect = opts.width as f32 / opts.height.max(1) as f32;
+        let bytes = solis_gamedev::export_scene_glb(&ed.graph, aspect).map_err(|e| anyhow!(e))?;
+        std::fs::write(posed_path, bytes)?;
+    }
     if let Some(anim_dir) = &p.anim_dir {
         std::fs::create_dir_all(anim_dir)?;
         let run_ci = asset_ref.clips.iter().position(|c| c.name == "Run");
@@ -530,6 +549,7 @@ pub fn run(opts: &RenderOpts, p: &PrefabAssetOpts) -> Result<()> {
         "glb_bytes": glb_bytes,
         "contact_sheet": p.contact_sheet.as_ref().map(|x| x.display().to_string()),
         "collider_preview": p.collider_preview.as_ref().map(|x| x.display().to_string()),
+        "posed_glb": p.posed_glb.as_ref().map(|x| x.display().to_string()),
     });
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())

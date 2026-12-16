@@ -341,7 +341,7 @@ pub fn retarget_clip(
             out.set_rotation_key(ti, t, q_local, Interpolation::Linear)?;
         }
 
-        if let Some(mw) = source_clip.sample_morph_weights(t) {
+        if let Some(mw) = source_clip.sample_morph_weights(sample_t) {
             let _ = out.set_morph_weights_key(t, &mw, Interpolation::Linear);
         }
     }

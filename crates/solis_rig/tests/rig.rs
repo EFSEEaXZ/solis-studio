@@ -409,3 +409,120 @@ fn dqs_and_lbs_handle_degenerate_bone_scale_without_panic() {
         }
     }
 }
+
+#[test]
+fn rig_2_0_cubic_keys_mirror_blend_bone_edit_and_weight_paint() {
+    use solis_rig::{
+        blend_clips, blend_poses, mirror_clip, mirror_pose, paint_weights_sphere, WeightBrushMode,
+    };
+
+    let mesh = build_humanoid().unwrap();
+    let mut skel = Skeleton::auto_fit(&mesh, RigPreset::Humanoid).unwrap();
+
+    // 1. Custom bone edit: add Wing.L -> symmetrize creates Wing.R -> remove Wing.R cleanly.
+    let chest = skel.find_joint("Chest").unwrap_or(0);
+    let wing_l = skel
+        .add_bone(Some(chest), "Wing.L", Vec3::new(0.45, 1.35, -0.15))
+        .unwrap();
+    let created = skel.symmetrize_bones().unwrap();
+    assert_eq!(created, 1);
+    let wing_r = skel.find_joint("Wing.R").expect("Wing.R created");
+    let pos_r = skel.world_rest_positions()[wing_r];
+    assert!((pos_r.x + 0.45).abs() < 1e-4 && (pos_r.y - 1.35).abs() < 1e-4);
+    let map = skel.remove_bone(wing_r).unwrap();
+    assert_eq!(map[wing_r], None);
+    let _ = skel.remove_bone(wing_l).unwrap();
+
+    // 2. Cubic Hermite ease-in-out on 2-key clip & keyframe move/remove.
+    let mut clip = AnimationClip::new("CubicTest", 1.0, false);
+    clip.set_translation_key(0, 0.0, Vec3::ZERO, Interpolation::Cubic)
+        .unwrap();
+    clip.set_translation_key(0, 1.0, Vec3::new(1.0, 0.0, 0.0), Interpolation::Cubic)
+        .unwrap();
+    // Smoothstep at u = 0.25 is 3*(1/16) - 2*(1/64) = 0.15625 (slower ease-in than linear 0.25).
+    let p_25 = clip.sample(&skel, 0.25).translations[0].x;
+    assert!((p_25 - 0.15625).abs() < 1e-4, "got {p_25}");
+    let p_50 = clip.sample(&skel, 0.5).translations[0].x;
+    assert!((p_50 - 0.5).abs() < 1e-4);
+    let baked = clip.channels[0].bake_linear(30.0);
+    assert_eq!(baked.interpolation, Interpolation::Linear);
+    assert!(baked.times.len() >= 30);
+
+    // Move key 1.0 -> 2.0 and remove key 0.0.
+    assert_eq!(clip.move_keyframe(Some(0), 1.0, 2.0, 1e-3), 1);
+    assert!((clip.duration - 2.0).abs() < 1e-4);
+    assert_eq!(clip.remove_keyframe(Some(0), None, 0.0, 1e-3), 1);
+    assert_eq!(clip.keyframe_times().len(), 1);
+
+    // 3. Mirror pose & mirror clip L <-> R + pose/clip blending.
+    let arm_l = skel.find_joint("UpperArm.L").unwrap();
+    let arm_r = skel.find_joint("UpperArm.R").unwrap();
+    let mut posed = skel.rest_pose();
+    posed.rotations[arm_l] = Quat::from_rotation_z(0.6);
+    let mirrored = mirror_pose(&skel, &posed);
+    assert!(mirrored.rotations[arm_r].angle_between(Quat::from_rotation_z(-0.6)) < 1e-4);
+    let blended = blend_poses(&posed, &mirrored, 0.5);
+    assert!(blended.rotations[arm_l].is_normalized());
+
+    let wave = generate_clip(&skel, StarterClip::Wave);
+    let wave_m = mirror_clip(&skel, &wave);
+    assert!(wave_m.name.ends_with("_Mirrored"));
+    let idle = generate_clip(&skel, StarterClip::Idle);
+    let xfade = blend_clips(&skel, &idle, &wave, "IdleToWave", 0.4, 24.0);
+    assert!(!xfade.channels.is_empty());
+    assert!((xfade.duration - 0.4).abs() < 1e-4);
+
+    // 4. 3D Weight Paint sphere (Add / Sub / Smooth with Sym X) keeps glTF weight invariants exact.
+    let (mut weights, _) = auto_skin(&mesh, &skel, &SkinConfig::default()).unwrap();
+    let arm_l_pos = skel.world_rest_positions()[arm_l];
+    let hit_add = paint_weights_sphere(
+        &mesh,
+        &skel,
+        &mut weights,
+        arm_l,
+        arm_l_pos,
+        0.18,
+        0.7,
+        WeightBrushMode::Add,
+        true,
+    )
+    .unwrap();
+    assert!(hit_add > 10);
+    weights
+        .validate(mesh.positions.len(), skel.joints.len())
+        .unwrap();
+
+    let hit_smooth = paint_weights_sphere(
+        &mesh,
+        &skel,
+        &mut weights,
+        arm_l,
+        arm_l_pos,
+        0.22,
+        0.5,
+        WeightBrushMode::Smooth,
+        true,
+    )
+    .unwrap();
+    assert!(hit_smooth > 10);
+    weights
+        .validate(mesh.positions.len(), skel.joints.len())
+        .unwrap();
+
+    let hit_sub = paint_weights_sphere(
+        &mesh,
+        &skel,
+        &mut weights,
+        arm_l,
+        arm_l_pos,
+        0.18,
+        0.6,
+        WeightBrushMode::Subtract,
+        false,
+    )
+    .unwrap();
+    assert!(hit_sub > 0);
+    weights
+        .validate(mesh.positions.len(), skel.joints.len())
+        .unwrap();
+}

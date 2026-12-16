@@ -1,7 +1,33 @@
 //! Orbit camera around a target (yaw around +Y, pitch clamped).
 
+use std::f32::consts::{FRAC_PI_2, PI};
+
 use solis_core::glam::Vec3;
 use solis_core::scene::Camera;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AxisView {
+    Front,
+    Back,
+    Right,
+    Left,
+    Top,
+    Bottom,
+}
+
+impl AxisView {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "front" | "f" => Some(Self::Front),
+            "back" | "rear" => Some(Self::Back),
+            "right" | "r" => Some(Self::Right),
+            "left" | "l" => Some(Self::Left),
+            "top" | "t" => Some(Self::Top),
+            "bottom" | "bot" => Some(Self::Bottom),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Orbit {
@@ -10,9 +36,10 @@ pub struct Orbit {
     pub pitch: f32,
     pub distance: f32,
     pub vfov_deg: f32,
+    pub ortho: bool,
 }
 
-const PITCH_LIMIT: f32 = 1.5;
+const PITCH_LIMIT: f32 = 1.54;
 const ROTATE_SPEED: f32 = 0.005;
 
 impl Orbit {
@@ -25,6 +52,45 @@ impl Orbit {
             pitch: (d.y / distance).clamp(-1.0, 1.0).asin(),
             distance,
             vfov_deg: cam.vfov_deg,
+            ortho: false,
+        }
+    }
+
+    /// World-space half-height in orthographic mode (matches perspective size at `target`).
+    pub fn ortho_half_height(&self) -> f32 {
+        if self.ortho {
+            (self.distance * (self.vfov_deg.to_radians() * 0.5).tan()).max(1e-3)
+        } else {
+            0.0
+        }
+    }
+
+    pub fn set_axis_view(&mut self, view: AxisView) {
+        match view {
+            AxisView::Front => {
+                self.yaw = 0.0;
+                self.pitch = 0.0;
+            }
+            AxisView::Back => {
+                self.yaw = PI;
+                self.pitch = 0.0;
+            }
+            AxisView::Right => {
+                self.yaw = FRAC_PI_2;
+                self.pitch = 0.0;
+            }
+            AxisView::Left => {
+                self.yaw = -FRAC_PI_2;
+                self.pitch = 0.0;
+            }
+            AxisView::Top => {
+                self.yaw = 0.0;
+                self.pitch = PITCH_LIMIT;
+            }
+            AxisView::Bottom => {
+                self.yaw = 0.0;
+                self.pitch = -PITCH_LIMIT;
+            }
         }
     }
 

@@ -9,8 +9,11 @@ use winit::event::{KeyEvent, MouseButton};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
+use solis_gpu::ViewMode;
+
 use super::State;
 use crate::gizmo::{Mode, View};
+use crate::orbit::AxisView;
 
 /// Cursor travel below which a press + release counts as a click.
 const CLICK_PX: f32 = 4.0;
@@ -24,6 +27,7 @@ impl State {
             cam: self.orbit.camera(),
             width: w as f32,
             height: h as f32,
+            ortho_half_h: self.orbit.ortho_half_height(),
         }
     }
 
@@ -47,12 +51,68 @@ impl State {
                     return;
                 }
                 let view = self.view();
-                if !self.editor.press(&view, c) {
+                if self.editor.smart_tex.paint_active
+                    && self.editor.paint_mask_at(&view, c, self.mods.control_key())
+                {
+                    self.painting_mask = true;
+                    return;
+                }
+                if self.editor.poly.active {
+                    if self.editor.poly.knife_active {
+                        self.editor.poly.knife_line = Some((c, c));
+                        return;
+                    }
+                    if self.mods.control_key() && !self.mods.alt_key() {
+                        self.editor.poly.box_select = Some((c, c));
+                        return;
+                    }
+                    if self.editor.poly_gizmo_press(&view, c) {
+                        return;
+                    }
+                    self.press = Some(c);
+                    self.travel = 0.0;
+                } else if self.editor.rig_mode_active() {
+                    if self.editor.rig_weight_begin(
+                        &view,
+                        c,
+                        self.mods.control_key(),
+                        self.mods.shift_key(),
+                    ) || self.editor.rig_gizmo_press(&view, c)
+                    {
+                        return;
+                    }
+                    self.press = Some(c);
+                    self.travel = 0.0;
+                } else if !self.editor.press(&view, c) {
                     self.press = Some(c);
                     self.travel = 0.0;
                 }
             }
             (MouseButton::Left, false) => {
+                if self.painting_mask {
+                    self.painting_mask = false;
+                    return;
+                }
+                if let Some((a, b)) = self.editor.poly.knife_line.take() {
+                    let view = self.view();
+                    let _ = self.editor.poly_knife_screen(&view, a, b);
+                    self.editor.poly.knife_active = false;
+                    return;
+                }
+                if let Some((a, b)) = self.editor.poly.box_select.take() {
+                    let view = self.view();
+                    let n = self
+                        .editor
+                        .poly_box_select_commit(&view, a, b, self.mods.shift_key());
+                    self.editor.poly.status = Some(format!("box selected {n}"));
+                    return;
+                }
+                if self.editor.poly_gizmo_release()
+                    || self.editor.rig_weight_end()
+                    || self.editor.rig_gizmo_release()
+                {
+                    return;
+                }
                 if self.sculpt_button(false, None) || self.editor.release() {
                     return;
                 }
@@ -60,7 +120,21 @@ impl State {
                 if let (Some(_), Some(c)) = (pressed, self.cursor_vec()) {
                     if self.travel < CLICK_PX {
                         let view = self.view();
-                        self.editor.click(&view, c);
+                        if self.editor.poly.active {
+                            let alt = self.mods.alt_key();
+                            let ctrl = self.mods.control_key();
+                            self.editor.poly_click_ex(
+                                &view,
+                                c,
+                                self.mods.shift_key(),
+                                alt && !ctrl,
+                                alt && ctrl,
+                            );
+                        } else if self.editor.rig_mode_active() {
+                            self.editor.rig_click_bone(&view, c);
+                        } else {
+                            self.editor.click_ex(&view, c, self.mods.shift_key());
+                        }
                     }
                 }
             }
@@ -73,9 +147,46 @@ impl State {
 
     pub(super) fn cursor_moved(&mut self, x: f64, y: f64) {
         let c = Vec2::new(x as f32, y as f32);
+        if self.painting_mask {
+            let view = self.view();
+            self.editor.paint_mask_at(&view, c, self.mods.control_key());
+            self.cursor = Some((x, y));
+            return;
+        }
         if self.sculpt_move(c) {
             self.cursor = Some((x, y));
             return;
+        }
+        if let Some((_, end)) = &mut self.editor.poly.knife_line {
+            *end = c;
+            self.cursor = Some((x, y));
+            return;
+        }
+        if let Some((_, end)) = &mut self.editor.poly.box_select {
+            *end = c;
+            self.cursor = Some((x, y));
+            return;
+        }
+        if self.editor.poly.gizmo_drag.is_some() {
+            self.editor.snap = self.mods.control_key();
+            let view = self.view();
+            self.editor.poly_gizmo_drag(&view, c);
+            self.cursor = Some((x, y));
+            return;
+        }
+        if self.editor.rig.gizmo_drag.is_some() {
+            self.editor.snap = self.mods.control_key();
+            let view = self.view();
+            self.editor.rig_gizmo_drag(&view, c);
+            self.cursor = Some((x, y));
+            return;
+        }
+        if self.editor.rig_mode_active() {
+            let view = self.view();
+            if self.editor.rig_weight_move(&view, c) {
+                self.cursor = Some((x, y));
+                return;
+            }
         }
         if let Some(prev) = self.cursor_vec() {
             let d = c - prev;
@@ -165,6 +276,53 @@ impl State {
                 self.camera_changed();
                 true
             }
+            (KeyCode::Numpad1, _) => {
+                self.focus = None;
+                self.orbit.set_axis_view(if ctrl {
+                    AxisView::Back
+                } else {
+                    AxisView::Front
+                });
+                self.camera_changed();
+                true
+            }
+            (KeyCode::Numpad3, _) => {
+                self.focus = None;
+                self.orbit.set_axis_view(if ctrl {
+                    AxisView::Left
+                } else {
+                    AxisView::Right
+                });
+                self.camera_changed();
+                true
+            }
+            (KeyCode::Numpad7, _) => {
+                self.focus = None;
+                self.orbit.set_axis_view(if ctrl {
+                    AxisView::Bottom
+                } else {
+                    AxisView::Top
+                });
+                self.camera_changed();
+                true
+            }
+            (KeyCode::Numpad5, false) => {
+                self.orbit.ortho = !self.orbit.ortho;
+                self.camera_changed();
+                true
+            }
+            (KeyCode::KeyZ, false) if shift => {
+                self.settings.wireframe = !self.settings.wireframe;
+                true
+            }
+            (KeyCode::KeyZ, false) => {
+                self.settings.view_mode = if self.settings.view_mode == ViewMode::PathTraced {
+                    ViewMode::Clay
+                } else {
+                    ViewMode::PathTraced
+                };
+                true
+            }
             _ => ctrl,
         }
     }
@@ -181,8 +339,25 @@ impl State {
         }
         match &ev.logical_key {
             Key::Named(NamedKey::Escape) => {
-                if !self.editor.cancel_drag() && self.editor.selected.take().is_none() {
-                    el.exit();
+                if self.editor.cancel_drag() {
+                    // Cancelled gizmo drag, knife or box select.
+                } else if self.editor.poly.active {
+                    let had_sel = !self.editor.poly.verts.is_empty()
+                        || !self.editor.poly.edges.is_empty()
+                        || !self.editor.poly.faces.is_empty();
+                    if had_sel {
+                        self.editor.poly.clear_selection();
+                    } else {
+                        self.editor.toggle_poly_edit();
+                    }
+                } else if self.editor.rig_mode_active() {
+                    self.editor
+                        .set_rig_mode(crate::editor::rig::RigMode::Object);
+                } else {
+                    self.editor.multi_selected.clear();
+                    if self.editor.selected.take().is_none() {
+                        el.exit();
+                    }
                 }
             }
             Key::Character(c) => match c.as_str() {

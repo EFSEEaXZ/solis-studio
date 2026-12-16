@@ -32,6 +32,7 @@ fn validate_wgsl(name: &str, src: &str) {
 fn shaders_are_valid_wgsl() {
     validate_wgsl("bake.wgsl", solis_gamedev::bake::BAKE_SHADER);
     validate_wgsl("dilate.wgsl", solis_gamedev::bake::DILATE_SHADER);
+    validate_wgsl("smart_tex.wgsl", solis_gamedev::smart_tex::SMART_TEX_SHADER);
 }
 
 fn csg_part() -> Result<Mesh, String> {
@@ -317,4 +318,173 @@ fn gpu_bake_normal_sign_matches_trace_wgsl_and_glb_roundtrips() {
     assert!(scene.meshes[0].tangents.is_some());
     assert!(scene.materials[0].normal_tex.is_some());
     assert!(scene.materials[0].ao_tex.is_some());
+}
+
+#[test]
+fn extra_baked_maps_paint_mask_and_engine_packs_work() {
+    let Ok(ctx) = GpuContext::headless() else {
+        return;
+    };
+    let pipes = solis_gamedev::GpuBakePipelines::new(&ctx).unwrap();
+    let hi = csg_part().unwrap();
+    let (low_raw, _) = decimate(
+        &hi,
+        &DecimateConfig {
+            target_tris: 400,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (low, _) = unwrap_uv(
+        &low_raw,
+        &UvConfig {
+            texture_size: 128,
+            margin_px: 2,
+            angle_limit_deg: 52.0,
+        },
+    )
+    .unwrap();
+
+    // Bake all 5 extra maps + custom per-triangle high-poly ID color (bright red).
+    let tri_colors = vec![[0.9, 0.2, 0.1]; hi.indices.len() / 3];
+    let baked = solis_gamedev::bake_maps_with(
+        &ctx,
+        &pipes,
+        &hi,
+        &low,
+        Some(&tri_colors),
+        &BakeConfig {
+            width: 128,
+            height: 128,
+            ao_samples: 8,
+            supersample: 1,
+            margin_px: 2,
+            bake_height: true,
+            bake_thickness: true,
+            bake_bent_normal: true,
+            bake_position: true,
+            bake_color_id: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(baked.height.is_some());
+    assert!(baked.thickness.is_some());
+    assert!(baked.bent_normal.is_some());
+    assert!(baked.position.is_some());
+    let cid = baked.color_id.as_ref().unwrap();
+    // Verify high-poly red ID color transferred cleanly.
+    let avg_r = cid
+        .rgba8
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| f32::from(p[0]))
+        .sum::<f32>()
+        / (cid.rgba8.len() / 4) as f32;
+    let avg_b = cid
+        .rgba8
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| f32::from(p[2]))
+        .sum::<f32>()
+        / (cid.rgba8.len() / 4) as f32;
+    assert!(
+        avg_r > avg_b + 80.0,
+        "color ID transfer failed: r={avg_r} b={avg_b}"
+    );
+
+    // Test 3D paint mask modulation on a 2-layer Smart Material.
+    let mut stack = solis_gamedev::SmartPreset::WornSteel.build_stack();
+    stack.layers[1].mask.kind = solis_gamedev::MaskKind::Constant;
+    stack.layers[1].albedo = [0.95, 0.05, 0.05];
+    let mut mask = solis_gamedev::PaintMask::new_filled(64, 0);
+    mask.stamp_uv(Vec2::new(0.5, 0.5), 0.3, 1.0, 1.0);
+    let mut masks = std::collections::BTreeMap::new();
+    masks.insert(1, mask);
+    let pbr = solis_gamedev::bake_smart_textures_with(
+        &ctx,
+        &pipes,
+        &low,
+        Some(&baked),
+        &stack,
+        Some(&masks),
+        &solis_gamedev::SmartTexConfig {
+            width: 128,
+            height: 128,
+            margin_px: 2,
+        },
+    )
+    .unwrap();
+
+    // Test all 3 engine texture export presets (Godot, Unity URP, Unreal).
+    let tmp = std::env::temp_dir().join("solis_test_engine_packs");
+    let _ = std::fs::remove_dir_all(&tmp);
+    for target in solis_gamedev::EngineTarget::ALL {
+        let dir = tmp.join(target.name());
+        let files =
+            solis_gamedev::export_engine_pack(&pbr, Some(&baked), target, &dir, "part").unwrap();
+        assert!(files.len() >= 8, "expected PBR + extra maps for {target:?}");
+        for f in &files {
+            assert!(f.exists(), "missing exported file {}", f.display());
+        }
+    }
+    // Verify Unreal Normal_DX actually inverted green compared to Godot Normal_GL.
+    let gl = image::open(tmp.join("godot/part_Normal_GL.png"))
+        .unwrap()
+        .to_rgba8();
+    let dx = image::open(tmp.join("unreal/part_Normal_DX.png"))
+        .unwrap()
+        .to_rgba8();
+    assert_eq!(
+        gl.get_pixel(64, 64)[1] as u16 + dx.get_pixel(64, 64)[1] as u16,
+        255
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn seam_aware_uv_splits_along_marked_seams_and_transforms_islands() {
+    // 2x1 flat plane: without seams -> 1 island; with a vertical seam down x=0 -> 2 islands!
+    let mut pm = solis_model::PolyMesh::plane([2.0, 1.0], [2, 1]);
+    let center_edge = pm
+        .edges()
+        .into_iter()
+        .find(|&[a, b]| {
+            pm.vertices[a as usize].x.abs() < 1e-4 && pm.vertices[b as usize].x.abs() < 1e-4
+        })
+        .unwrap();
+    pm.mark_seams(&[center_edge], true);
+    let mesh = pm.to_mesh("plane", 0);
+    let cfg = UvConfig {
+        texture_size: 256,
+        margin_px: 4,
+        angle_limit_deg: 52.0,
+    };
+    let (_, plain_stats) = solis_gamedev::unwrap_uv_with_seams(&mesh, &cfg, &[], true).unwrap();
+    assert_eq!(plain_stats.islands, 1);
+
+    let (mut cut_mesh, seam_stats) =
+        solis_gamedev::unwrap_uv_with_seams(&mesh, &cfg, &pm.seam_segments(), true).unwrap();
+    assert_eq!(
+        seam_stats.islands, 2,
+        "marked seam must split plane into 2 islands"
+    );
+    assert_eq!(count_uv_overlaps(&cut_mesh), 0);
+
+    let islands = solis_gamedev::uv_islands(&cut_mesh);
+    assert_eq!(islands.len(), 2);
+    let before_uv = cut_mesh.uvs.as_ref().unwrap()[islands[0][0]];
+    solis_gamedev::transform_uv_island(
+        &mut cut_mesh,
+        &islands[0],
+        Vec2::new(0.05, -0.03),
+        std::f32::consts::FRAC_PI_2,
+        0.9,
+    )
+    .unwrap();
+    let after_uv = cut_mesh.uvs.as_ref().unwrap()[islands[0][0]];
+    assert!((after_uv - before_uv).length() > 1e-3);
+    assert!(cut_mesh.tangents.is_some());
 }

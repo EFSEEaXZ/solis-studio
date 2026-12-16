@@ -9,13 +9,13 @@ use serde_json::{json, Value};
 use solis_core::envmap::EnvMap;
 use solis_core::glam::Vec3;
 use solis_core::tonemap::resolve_rgba8;
-use solis_gpu::read_vec4;
+use solis_gpu::{read_vec4, ViewMode};
 
 use super::State;
 use crate::headless::save_rgba;
 use crate::live::{self, Request};
 use crate::mcp::{base64, preview_png};
-use crate::orbit::Orbit;
+use crate::orbit::{AxisView, Orbit};
 
 pub(super) struct Preview {
     req: Request,
@@ -63,6 +63,15 @@ impl State {
                     v["camera"] = self.camera_json();
                     Ok(v)
                 }
+                Some(Ok(v)) if req.tool == "apply_light_preset" => {
+                    if let Some(s) = v.get("env_strength").and_then(Value::as_f64) {
+                        self.settings.env_strength = s as f32;
+                    }
+                    if let Some(r) = v.get("env_rotation_deg").and_then(Value::as_f64) {
+                        self.settings.env_rotation = (r as f32).rem_euclid(360.0);
+                    }
+                    Ok(v)
+                }
                 Some(r) => r,
                 None => self.viewer_tool(&req.tool, &req.args),
             };
@@ -72,7 +81,12 @@ impl State {
 
     fn camera_json(&self) -> Value {
         let c = self.orbit.camera();
-        json!({"position": c.position.to_array(), "target": c.target.to_array(), "fov_deg": c.vfov_deg})
+        json!({
+            "position": c.position.to_array(),
+            "target": c.target.to_array(),
+            "fov_deg": c.vfov_deg,
+            "ortho": self.orbit.ortho,
+        })
     }
 
     fn viewer_tool(&mut self, tool: &str, args: &Value) -> Result<Value> {
@@ -84,14 +98,58 @@ impl State {
                 if let Some(f) = args.get("fov_deg").and_then(Value::as_f64) {
                     cam.vfov_deg = (f as f32).clamp(1.0, 170.0);
                 }
+                let prev_ortho = self.orbit.ortho;
                 self.orbit = Orbit::from_camera(&cam);
+                self.orbit.ortho = args
+                    .get("ortho")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(prev_ortho);
+                if let Some(av) = args
+                    .get("axis_view")
+                    .and_then(Value::as_str)
+                    .and_then(AxisView::parse)
+                {
+                    self.orbit.set_axis_view(av);
+                }
                 self.camera_changed();
                 Ok(self.camera_json())
             }
+            "set_view_mode" => {
+                if let Some(m) = args.get("mode").and_then(Value::as_str) {
+                    self.settings.view_mode =
+                        ViewMode::parse(m).with_context(|| format!("unknown view mode '{m}'"))?;
+                }
+                if let Some(w) = args.get("wireframe").and_then(Value::as_bool) {
+                    self.settings.wireframe = w;
+                }
+                if let Some(g) = args.get("grid").and_then(Value::as_bool) {
+                    self.editor.show_grid = g;
+                }
+                if let Some(o) = args.get("ortho").and_then(Value::as_bool) {
+                    self.orbit.ortho = o;
+                    self.camera_changed();
+                }
+                if let Some(av) = args
+                    .get("axis_view")
+                    .and_then(Value::as_str)
+                    .and_then(AxisView::parse)
+                {
+                    self.orbit.set_axis_view(av);
+                    self.camera_changed();
+                }
+                Ok(json!({
+                    "mode": self.settings.view_mode.label(),
+                    "wireframe": self.settings.wireframe,
+                    "grid": self.editor.show_grid,
+                    "ortho": self.orbit.ortho,
+                }))
+            }
             "set_hdri" => {
                 if let Some(p) = args.get("path").and_then(Value::as_str) {
-                    let env = EnvMap::load(std::path::Path::new(p))?;
+                    let path = PathBuf::from(p);
+                    let env = EnvMap::load(&path)?;
                     self.tracer.set_environment(&self.gpu.ctx, Some(&env))?;
+                    self.files.hdri = Some(path);
                     self.stats.hdri = Some(p.rsplit(['/', '\\']).next().unwrap_or(p).to_owned());
                 }
                 if let Some(s) = args.get("strength").and_then(Value::as_f64) {
@@ -108,11 +166,30 @@ impl State {
             "bake_maps" => {
                 crate::live_gamedev::bake_maps_tool(&mut self.editor, &self.gpu.ctx, args)
             }
+            "run_asset_pipeline" => {
+                crate::live_gamedev::run_asset_pipeline_tool(&mut self.editor, &self.gpu.ctx, args)
+            }
             "bake_smart_textures" => crate::live_smart_tex::bake_smart_textures_tool(
                 &mut self.editor,
                 &self.gpu.ctx,
                 args,
             ),
+            "save_project" => {
+                let path = args
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .context("missing 'path' (.solis)")?;
+                self.save_project_checked(std::path::Path::new(path))?;
+                Ok(json!({"saved": path, "version": crate::project::VERSION}))
+            }
+            "open_project" => {
+                let path = args
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .context("missing 'path' (.solis)")?;
+                self.open_project_checked(std::path::Path::new(path))?;
+                Ok(json!({"opened": path, "nodes": self.editor.graph.nodes.len()}))
+            }
             other => bail!("unknown live tool '{other}'"),
         }
     }

@@ -25,7 +25,7 @@ struct Params {
     cam_fwd: vec3<f32>, max_depth: u32,
     env: vec3<f32>, light_count: u32,
     tan_half_fov: f32, aspect: f32, light_total_area: f32, spp: u32,
-    sampler_kind: u32, seed: u32, tex_count: u32, pad: u32,
+    sampler_kind: u32, seed: u32, tex_count: u32, view_flags: u32,
     env_w: u32, env_h: u32, env_strength: f32, env_prob: f32,
     env_rot_cos: f32, env_rot_sin: f32, env_marg_off: u32, env_cond_off: u32,
 }
@@ -41,7 +41,7 @@ struct Attr {
 
 struct Node { bmin: vec3<f32>, left_first: u32, bmax: vec3<f32>, count: u32 }
 
-// kind: 0 Lambert, 1 ideal mirror, 2 smooth glass, 3 principled. flags bit 0: two-sided emission.
+// kind: 0 Lambert, 1 ideal mirror, 2 smooth glass, 3 principled, 4 hair. flags bit 0: two-sided emission.
 struct Material {
     base: vec3<f32>, kind: u32,
     emission: vec3<f32>, flags: u32,

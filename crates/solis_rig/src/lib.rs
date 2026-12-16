@@ -10,6 +10,7 @@ mod game_clips_extra;
 pub mod gltf_import;
 pub mod ik;
 pub mod morph;
+pub mod pose_ops;
 pub mod retarget;
 pub mod skeleton;
 mod skeleton_fit;
@@ -35,11 +36,17 @@ pub use ik::{
 pub use morph::{
     generate_facial_blendshapes, EmotionPreset, MorphSet, MorphTarget, FACIAL_TARGET_NAMES,
 };
+pub use pose_ops::{
+    blend_clips, blend_poses, find_mirror_joint, mirror_clip, mirror_joint_name, mirror_pose,
+};
 pub use retarget::{
     map_skeleton_bones, normalize_bone_name, retarget_clip, RetargetConfig, RetargetStats,
 };
 pub use skeleton::{BoneSegment, Joint, RigPreset, Skeleton};
-pub use skin::{auto_skin, bone_color, SkinConfig, SkinStats, SkinWeights};
+pub use skin::{
+    auto_skin, bone_color, paint_weights_sphere, SkinConfig, SkinStats, SkinWeights,
+    WeightBrushMode,
+};
 pub use socket::{
     decompose_matrix_to_transform, default_sockets_for, socket_world_transform, AttachmentSocket,
 };

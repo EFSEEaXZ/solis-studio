@@ -461,6 +461,14 @@ impl Editor {
         let before = self.graph.edit_state();
         let rig_asset = self.rig.assets.get(&n.mesh).cloned();
         let high_src = self.gamedev.high_source.get(&n.mesh).copied();
+        let baked_maps = self.gamedev.baked_by_mesh.get(&n.mesh).cloned();
+        let paint_masks: Vec<(usize, solis_gamedev::PaintMask)> = self
+            .smart_tex
+            .paint_masks
+            .iter()
+            .filter(|(&(ms, _), _)| ms == n.mesh)
+            .map(|(&(_, li), m)| (li, m.clone()))
+            .collect();
 
         self.graph.meshes.push(cur_mesh);
         self.mesh_csg.resize(self.graph.meshes.len(), None);
@@ -471,6 +479,12 @@ impl Editor {
         }
         if let Some(h) = high_src {
             self.gamedev.high_source.insert(new_slot, h);
+        }
+        if let Some(b) = baked_maps {
+            self.gamedev.baked_by_mesh.insert(new_slot, b);
+        }
+        for (li, m) in paint_masks {
+            self.smart_tex.paint_masks.insert((new_slot, li), m);
         }
         self.graph.nodes[node].mesh = new_slot;
         self.gamedev.last_colliders = Some(stats);

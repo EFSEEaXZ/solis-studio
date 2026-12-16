@@ -12,7 +12,7 @@ use solis_phys::{CollisionProxy, TriMesh};
 use solis_rig::{AnimationClip, AttachmentSocket, MorphSet, Skeleton, SkinWeights};
 
 use crate::glb::GlbBuilder;
-use crate::glb_anim::{push_animations_with_morphs, push_skin};
+use crate::glb_anim::{push_animations_with_morphs, push_joint_nodes, push_skin};
 
 pub struct PrefabAttachment<'a> {
     pub socket_name: String,
@@ -36,7 +36,7 @@ pub struct GamePrefabInput<'a> {
     pub camera: Option<(&'a Camera, f32)>,
 }
 
-fn trimesh_to_collider_mesh(name: &str, tm: &TriMesh, material: u32) -> Mesh {
+pub(crate) fn trimesh_to_collider_mesh(name: &str, tm: &TriMesh, material: u32) -> Mesh {
     let mut normals = vec![Vec3::ZERO; tm.positions.len()];
     for tri in tm.indices.as_chunks::<3>().0 {
         let [a, b, c] = tri.map(|i| i as usize);
@@ -118,9 +118,13 @@ pub fn export_game_prefab_glb(input: &GamePrefabInput<'_>) -> Result<Vec<u8>, St
 
     if let Some(skel) = input.skeleton {
         let joint_base = nodes.len();
-        let (_skin_idx, skel_roots) = push_skin(&mut b, skel, &mut nodes)?;
+        let skel_roots = if is_skinned {
+            push_skin(&mut b, skel, &mut nodes)?.1
+        } else {
+            push_joint_nodes(skel, &mut nodes)?.1
+        };
         root_children.extend(skel_roots);
-        if (is_skinned || morph_count > 0) && !input.clips.is_empty() {
+        if !input.clips.is_empty() {
             push_animations_with_morphs(
                 &mut b,
                 Some(skel),

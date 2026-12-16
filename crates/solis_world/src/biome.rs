@@ -390,6 +390,7 @@ pub fn bake_terrain_pbr(hf: &Heightfield, cfg: &TerrainTexConfig) -> TerrainPbrM
     let seed = hf.seed;
 
     let count = (w * h) as usize;
+    let max_flow = hf.flow.iter().copied().fold(0.0f32, f32::max).max(1e-4);
     let mut detail_height = vec![0.0f32; count];
     let mut base_rgba = vec![0u8; count * 4];
     let mut mr_rgba = vec![0u8; count * 4];
@@ -444,14 +445,15 @@ pub fn bake_terrain_pbr(hf: &Heightfield, cfg: &TerrainTexConfig) -> TerrainPbrM
             detail_height[idx] = h_det;
 
             let (_, curv) = hf.sample_smooth_normal_and_curvature(u, v);
-            let macro_ao = (0.86 + 0.14 * (curv * 4.0).tanh()).clamp(0.45, 1.0);
+            // Positive Laplacian = concave valley (darker AO), negative = convex ridge (brighter).
+            let macro_ao = (0.86 - 0.14 * (curv * 4.0).tanh()).clamp(0.45, 1.0);
             let micro_ao = (0.82 + 0.18 * (h_det * 1.2).clamp(0.0, 1.0)).clamp(0.5, 1.0);
             let ao = (macro_ao * micro_ao).clamp(0.35, 1.0);
             albedo *= 0.85 + 0.15 * ao;
 
-            let flow = hf.sample_grid_bilinear(&hf.flow, gx, gz);
-            if flow > 0.05 {
-                let wet = (flow * 0.15).min(0.25);
+            let flow_norm = hf.sample_grid_bilinear(&hf.flow, gx, gz) / max_flow;
+            if flow_norm > 0.05 {
+                let wet = (flow_norm * 0.6).min(0.25);
                 albedo *= 1.0 - wet * 0.35;
             }
 

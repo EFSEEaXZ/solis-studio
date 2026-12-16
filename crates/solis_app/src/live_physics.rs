@@ -9,12 +9,13 @@ use crate::editor::Editor;
 use crate::live::node_arg;
 use crate::physics_sim::SimState;
 
-pub const PHYSICS_TOOLS: [&str; 8] = [
+pub const PHYSICS_TOOLS: [&str; 9] = [
     "add_physics_body",
     "fracture_node",
     "step_physics",
     "reset_physics",
     "play_physics",
+    "set_physics_world",
     "add_cloth",
     "add_soft_body",
     "add_fluid_emitter",
@@ -106,11 +107,55 @@ fn fracture(ed: &mut Editor, args: &Value) -> Result<Value> {
     Ok(json!({"shards": names.len(), "nodes": names}))
 }
 
+fn set_world(ed: &mut Editor, args: &Value) -> Result<Value> {
+    if let Some(arr) = args.get("gravity").and_then(Value::as_array) {
+        let g: Vec<f32> = arr
+            .iter()
+            .filter_map(Value::as_f64)
+            .map(|x| x as f32)
+            .collect();
+        if let Ok(a) = <[f32; 3]>::try_from(g) {
+            ed.phys.gravity = solis_core::glam::Vec3::from(a);
+        }
+    }
+    if let Some(n) = args.get("substeps").and_then(Value::as_u64) {
+        ed.phys.substeps = n.clamp(1, 16) as u32;
+    }
+    if let Some(n) = args.get("cloth_substeps").and_then(Value::as_u64) {
+        ed.phys.cloth_substeps = n.clamp(1, 64) as u32;
+    }
+    if let Some(arr) = args.get("wind_direction").and_then(Value::as_array) {
+        let w: Vec<f32> = arr
+            .iter()
+            .filter_map(Value::as_f64)
+            .map(|x| x as f32)
+            .collect();
+        if let Ok(a) = <[f32; 3]>::try_from(w) {
+            ed.phys.wind.direction = solis_core::glam::Vec3::from(a);
+        }
+    }
+    if let Some(s) = f32_arg(args, "wind_strength") {
+        ed.phys.wind.strength = s.max(0.0);
+    }
+    if let Some(t) = f32_arg(args, "wind_turbulence") {
+        ed.phys.wind.turbulence = t.clamp(0.0, 2.0);
+    }
+    Ok(json!({
+        "gravity": ed.phys.gravity.to_array(),
+        "substeps": ed.phys.substeps,
+        "cloth_substeps": ed.phys.cloth_substeps,
+        "wind_direction": ed.phys.wind.direction.to_array(),
+        "wind_strength": ed.phys.wind.strength,
+        "wind_turbulence": ed.phys.wind.turbulence,
+    }))
+}
+
 /// `None` when `tool` is not a physics tool.
 pub fn physics_tool(ed: &mut Editor, tool: &str, args: &Value) -> Option<Result<Value>> {
     Some(match tool {
         "add_physics_body" => add_body(ed, args),
         "fracture_node" => fracture(ed, args),
+        "set_physics_world" => set_world(ed, args),
         "step_physics" => {
             let n = args
                 .get("n")
@@ -156,6 +201,11 @@ pub fn physics_schemas(node: &Value) -> Vec<Value> {
         tool("reset_physics", "Reset the simulation: exact pre-play transforms and cloth / soft body shapes, shards and fluid particles removed.", &[], json!({})),
         tool("play_physics", "Play (true) or pause (false) the live simulation.", &[], json!({
             "play": {"type": "boolean", "default": true}})),
+        tool("set_physics_world", "Configure global gravity, substeps, cloth substeps and wind field.", &[], json!({
+            "gravity": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+            "substeps": {"type": "integer"}, "cloth_substeps": {"type": "integer"},
+            "wind_direction": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+            "wind_strength": {"type": "number"}, "wind_turbulence": {"type": "number"}})),
     ];
     v.extend(crate::live_cloth::cloth_schemas(node));
     v.extend(crate::live_fluid::fluid_schemas());

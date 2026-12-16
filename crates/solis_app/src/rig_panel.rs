@@ -1,12 +1,15 @@
-//! Compact `RIG & ANIM` section of the Studio inspector: preset selection, Auto-Rig,
-//! Auto-Skin, LBS/DQS mode, clip picker, Play/Pause, time scrubber and animated `.glb` export.
+//! `RIG & ANIM` section of the Studio inspector: Auto-Rig, interactive `Obj / Pose / Rest /
+//! Weight` viewport modes, live FK & 2-Bone IK controls, custom bone add/delete/symmetrize,
+//! Weight Paint brush, Auto-Skin (LBS/DQS), Timeline & Dope Sheet toggle, clip crossfade
+//! blending, Foot-Lock Game Pack, Attachment Sockets and Animated / Prefab `.glb` export.
 
 use std::path::PathBuf;
 
 use egui::{Color32, DragValue, RichText};
 use solis_core::glam::Vec3;
-use solis_rig::{RigPreset, SkinConfig, SkinMode};
+use solis_rig::{RigPreset, SkinConfig, SkinMode, WeightBrushMode};
 
+use crate::editor::rig::RigMode;
 use crate::editor::Editor;
 use crate::outliner::header;
 
@@ -83,35 +86,179 @@ pub fn rig_section(ui: &mut egui::Ui, ed: &mut Editor, aspect: f32) {
         .color(Color32::from_gray(175)),
     );
 
-    // 2. Joint editor (move rest joint)
+    // 2. Interactive Rig Mode strip (Object / Pose / Rest Edit / Weight Paint) + Timeline button
+    ui.horizontal(|ui| {
+        let cur_mode = ed.rig.mode;
+        for m in RigMode::ALL {
+            if ui.selectable_label(cur_mode == m, m.label()).clicked() {
+                ed.set_rig_mode(m);
+            }
+        }
+        if ui
+            .selectable_label(ed.rig.timeline_open, "Timeline")
+            .clicked()
+        {
+            ed.rig.timeline_open = !ed.rig.timeline_open;
+        }
+    });
+
+    // 3. Joint selector (shared across Pose / RestEdit / WeightPaint)
     if !joint_names.is_empty() {
         ed.rig.selected_joint = ed.rig.selected_joint.min(joint_names.len() - 1);
         let j_idx = ed.rig.selected_joint;
         let j_label = joint_names[j_idx].clone();
-        egui::ComboBox::from_id_salt("rig_joint")
-            .selected_text(j_label)
-            .width(120.0)
-            .show_ui(ui, |ui| {
-                for (idx, name) in joint_names.iter().enumerate() {
-                    ui.selectable_value(&mut ed.rig.selected_joint, idx, name);
-                }
-            });
-        let mut jp = joint_pos[j_idx].to_array();
-        let prev = jp;
         ui.horizontal(|ui| {
-            for (axis, lbl) in ["X", "Y", "Z"].iter().enumerate() {
-                ui.label(RichText::new(*lbl).small());
-                ui.add(DragValue::new(&mut jp[axis]).speed(0.005).max_decimals(3));
-            }
+            ui.label(RichText::new("Bone").small());
+            egui::ComboBox::from_id_salt("rig_joint")
+                .selected_text(j_label)
+                .width(120.0)
+                .show_ui(ui, |ui| {
+                    for (idx, name) in joint_names.iter().enumerate() {
+                        ui.selectable_value(&mut ed.rig.selected_joint, idx, name);
+                    }
+                });
         });
-        if jp != prev {
-            if let Err(e) = ed.move_rig_joint(sel, j_idx, Vec3::from(jp), false) {
-                ed.rig.status = Some(format!("error: {e}"));
+
+        match ed.rig.mode {
+            RigMode::Pose => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.toggle_value(&mut ed.rig.ik_drag, "IK Move (K)");
+                    ui.toggle_value(&mut ed.rig.auto_key, "Auto-Key");
+                });
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("Key (I)").clicked() {
+                        ed.rig.status = Some(match ed.rig_key_pose(sel, Some(&[j_idx]), None) {
+                            Ok(n) => format!("keyed {n} bone"),
+                            Err(e) => format!("error: {e}"),
+                        });
+                    }
+                    if ui.small_button("KeyAll").clicked() {
+                        ed.rig.status = Some(match ed.rig_key_pose(sel, None, None) {
+                            Ok(n) => format!("keyed {n} bones"),
+                            Err(e) => format!("error: {e}"),
+                        });
+                    }
+                    if ui.small_button("Mirror").clicked() {
+                        ed.rig.status = Some(match ed.rig_mirror_pose(sel) {
+                            Ok(()) => "mirrored pose".to_owned(),
+                            Err(e) => format!("error: {e}"),
+                        });
+                    }
+                    if ui.small_button("Reset").clicked() {
+                        let _ = ed.rig_reset_pose(sel);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui.small_button("Copy").clicked() && ed.rig_copy_pose(sel) {
+                        ed.rig.status = Some("copied pose".to_owned());
+                    }
+                    let has_copy = ed.rig.copied_pose.is_some();
+                    if ui
+                        .add_enabled(has_copy, egui::Button::new("Paste").small())
+                        .clicked()
+                    {
+                        let _ = ed.rig_paste_pose(sel, false);
+                    }
+                    if ui
+                        .add_enabled(has_copy, egui::Button::new("Paste M").small())
+                        .clicked()
+                    {
+                        let _ = ed.rig_paste_pose(sel, true);
+                    }
+                });
+                ui.label(
+                    RichText::new("Click bone · G IK-drag · R FK-rotate · I key")
+                        .small()
+                        .color(Color32::from_gray(130)),
+                );
+            }
+            RigMode::RestEdit | RigMode::Object => {
+                let mut jp = joint_pos[j_idx].to_array();
+                let prev = jp;
+                ui.horizontal(|ui| {
+                    for (axis, lbl) in ["X", "Y", "Z"].iter().enumerate() {
+                        ui.label(RichText::new(*lbl).small());
+                        ui.add(DragValue::new(&mut jp[axis]).speed(0.005).max_decimals(3));
+                    }
+                });
+                if jp != prev {
+                    if let Err(e) =
+                        ed.move_rig_joint(sel, j_idx, Vec3::from(jp), ed.rig.move_children)
+                    {
+                        ed.rig.status = Some(format!("error: {e}"));
+                    }
+                }
+                if ed.rig.mode == RigMode::RestEdit {
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut ed.rig.move_children, "Children");
+                        ui.checkbox(&mut ed.rig.sym_x, "SymX");
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut ed.rig.new_bone_name)
+                                .desired_width(82.0),
+                        );
+                        if ui.small_button("+Bone").clicked() {
+                            let nm = ed.rig.new_bone_name.clone();
+                            let pos = joint_pos[j_idx] + Vec3::new(0.0, 0.12, 0.0);
+                            ed.rig.status =
+                                Some(match ed.rig_add_bone(sel, Some(j_idx), &nm, pos) {
+                                    Ok(idx) => format!("added bone #{idx}"),
+                                    Err(e) => format!("error: {e}"),
+                                });
+                        }
+                        if ui.small_button("Del").clicked() {
+                            ed.rig.status = Some(match ed.rig_remove_bone(sel, j_idx) {
+                                Ok(()) => "removed bone".to_owned(),
+                                Err(e) => format!("error: {e}"),
+                            });
+                        }
+                        if ui
+                            .small_button("Sym")
+                            .on_hover_text("Mirror .L -> .R")
+                            .clicked()
+                        {
+                            ed.rig.status = Some(match ed.rig_symmetrize_bones(sel) {
+                                Ok(n) => format!("mirrored {n} bone(s)"),
+                                Err(e) => format!("error: {e}"),
+                            });
+                        }
+                    });
+                }
+            }
+            RigMode::WeightPaint => {
+                ui.horizontal(|ui| {
+                    for bm in WeightBrushMode::ALL {
+                        ui.selectable_value(&mut ed.rig.weight_mode, bm, bm.label());
+                    }
+                    ui.toggle_value(&mut ed.rig.sym_x, "SymX");
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Rad").small());
+                    ui.add(
+                        DragValue::new(&mut ed.rig.weight_radius)
+                            .speed(0.005)
+                            .range(0.01..=1.5)
+                            .max_decimals(3),
+                    );
+                    ui.label(RichText::new("Str").small());
+                    ui.add(
+                        DragValue::new(&mut ed.rig.weight_strength)
+                            .speed(0.02)
+                            .range(0.02..=1.0)
+                            .max_decimals(2),
+                    );
+                });
+                ui.label(
+                    RichText::new("Drag mesh to paint · Ctrl Sub · Shift Smooth · [ ] Rad")
+                        .small()
+                        .color(Color32::from_gray(130)),
+                );
             }
         }
     }
 
-    // 3. Auto-Skin + LBS/DQS mode
+    // 4. Auto-Skin + LBS/DQS mode
     ui.horizontal(|ui| {
         if ui.button("Auto-Skin").clicked() {
             ed.rig.status = Some(match ed.skin_rig_node(sel, &SkinConfig::default()) {
@@ -139,7 +286,7 @@ pub fn rig_section(ui: &mut egui::Ui, ed: &mut Editor, aspect: f32) {
         }
     });
 
-    // 3. Clip picker + Play / Pause / Reset
+    // 5. Clip picker + Play / Pause / Reset + Scrubber + Crossfade Blend
     if !clip_names.is_empty() {
         let cur_name = clip_names
             .get(active_clip)
@@ -178,7 +325,6 @@ pub fn rig_section(ui: &mut egui::Ui, ed: &mut Editor, aspect: f32) {
             let _ = ed.rig_scrub_live(sel, Some(active_clip), 0.0, None);
         }
 
-        // 4. Time scrubber
         let prev_time = time;
         ui.add_enabled_ui(has_weights, |ui| {
             ui.add(
@@ -191,12 +337,58 @@ pub fn rig_section(ui: &mut egui::Ui, ed: &mut Editor, aspect: f32) {
             let _ = ed.rig_set_playing(sel, false);
             let _ = ed.rig_scrub_live(sel, Some(active_clip), time, None);
         }
+
+        if clip_names.len() >= 2 {
+            egui::CollapsingHeader::new(RichText::new("Clip Crossfade / Blend").small())
+                .default_open(false)
+                .show(ui, |ui| {
+                    ed.rig.blend_clip = ed.rig.blend_clip.min(clip_names.len() - 1);
+                    let tgt_name = clip_names[ed.rig.blend_clip].clone();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("To").small());
+                        egui::ComboBox::from_id_salt("rig_blend_to")
+                            .selected_text(&tgt_name)
+                            .width(88.0)
+                            .show_ui(ui, |ui| {
+                                for (idx, nm) in clip_names.iter().enumerate() {
+                                    ui.selectable_value(&mut ed.rig.blend_clip, idx, nm);
+                                }
+                            });
+                    });
+                    let prev_a = ed.rig.blend_alpha;
+                    ui.add(egui::Slider::new(&mut ed.rig.blend_alpha, 0.0..=1.0).text("α"));
+                    if (ed.rig.blend_alpha - prev_a).abs() > 1e-4 && has_weights {
+                        let _ = ed.rig_scrub_live(sel, Some(active_clip), time, None);
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Dur").small());
+                        ui.add(
+                            DragValue::new(&mut ed.rig.blend_duration)
+                                .speed(0.02)
+                                .range(0.05..=5.0)
+                                .max_decimals(2),
+                        );
+                        if ui.small_button("Bake Blend").clicked() {
+                            let to = ed.rig.blend_clip;
+                            let dur = ed.rig.blend_duration;
+                            ed.rig.blend_alpha = 0.0;
+                            ed.rig.status =
+                                Some(match ed.rig_blend_clips(sel, active_clip, to, None, dur) {
+                                    Ok(ci) => format!("baked transition clip #{ci}"),
+                                    Err(e) => format!("error: {e}"),
+                                });
+                        }
+                    });
+                });
+        }
     }
 
-    ui.checkbox(&mut ed.rig.show_skeleton, "Show skeleton");
-    ui.checkbox(&mut ed.rig.show_sockets, "Show sockets");
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut ed.rig.show_skeleton, "Skeleton");
+        ui.checkbox(&mut ed.rig.show_sockets, "Sockets");
+    });
 
-    // 5. Game Pack & Foot-Lock
+    // 6. Game Pack & Foot-Lock
     ui.horizontal(|ui| {
         if ui
             .checkbox(&mut ed.rig.foot_lock, "Foot-Lock")
@@ -232,7 +424,7 @@ pub fn rig_section(ui: &mut egui::Ui, ed: &mut Editor, aspect: f32) {
         });
     }
 
-    // 6. Attachment Sockets
+    // 7. Attachment Sockets
     let sock_info = ed.rig_asset(sel).map(|a| {
         let names: Vec<String> = a.sockets.iter().map(|s| s.name.clone()).collect();
         let atts: Vec<(String, usize)> = a
@@ -311,7 +503,7 @@ pub fn rig_section(ui: &mut egui::Ui, ed: &mut Editor, aspect: f32) {
         }
     }
 
-    // 7. Export Animated / Prefab .glb
+    // 8. Export Animated / Prefab .glb
     ui.add(egui::TextEdit::singleline(&mut ed.rig.export_path).desired_width(f32::INFINITY));
     ui.horizontal(|ui| {
         if ui

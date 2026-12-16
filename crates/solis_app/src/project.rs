@@ -30,11 +30,14 @@ mod fluid;
 mod physics;
 #[path = "project_schema.rs"]
 mod schema;
+#[path = "project_v6.rs"]
+pub mod v6;
 
 use schema::{CameraV1, FileV1, GeometryV1, Header, MaterialV1, MeshV1, NodeV1, TextureV1};
+pub use v6::{PhysicsWorldV6, ProjectExtras};
 
 pub const FORMAT: &str = "solis";
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 pub const EXTENSION: &str = "solis";
 
 /// HDRI environment and background colour.
@@ -70,6 +73,7 @@ pub struct Project {
     pub orbit: Orbit,
     pub env: Environment,
     pub render: Render,
+    pub extras: ProjectExtras,
 }
 
 /// What a file dropped on the window does.
@@ -238,6 +242,7 @@ pub fn to_json(p: &Project, file: &Path) -> Result<String> {
             })
             .collect(),
         nodes: g.nodes.iter().map(NodeV1::from).collect(),
+        v6: v6::encode(&p.extras),
     };
     serde_json::to_string_pretty(&doc).context("cannot serialise project")
 }
@@ -286,6 +291,7 @@ pub fn from_json(text: &str, file: &Path) -> Result<Project> {
         pitch: c.pitch_rad,
         distance: c.distance,
         vfov_deg: c.fov_deg,
+        ortho: false,
     };
     if !(orbit.target.is_finite() && orbit.distance.is_finite() && orbit.distance > 0.0) {
         bail!("invalid camera");
@@ -295,6 +301,7 @@ pub fn from_json(text: &str, file: &Path) -> Result<Project> {
     env.hdri = env
         .hdri
         .map(|h| if h.is_relative() { base.join(h) } else { h });
+    let extras = v6::decode(doc.v6, meshes.len(), nodes.len())?;
     let graph = SceneGraph {
         meshes,
         nodes,
@@ -310,6 +317,7 @@ pub fn from_json(text: &str, file: &Path) -> Result<Project> {
         orbit,
         env,
         render: doc.render,
+        extras,
     })
 }
 

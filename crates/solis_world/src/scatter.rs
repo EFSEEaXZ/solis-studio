@@ -104,9 +104,15 @@ pub fn scatter_on_terrain(
     let mut all_pts: Vec<[f32; 2]> = Vec::new();
 
     for &[ex, ez] in &cfg.existing_xz {
-        if ex >= x_min && ex <= x_max && ez >= z_min && ez <= z_max {
-            let cx = (((ex - x_min) / cell_size) as usize).min(gw - 1);
-            let cz = (((ez - z_min) / cell_size) as usize).min(gd - 1);
+        if ex >= x_min - min_dist
+            && ex <= x_max + min_dist
+            && ez >= z_min - min_dist
+            && ez <= z_max + min_dist
+        {
+            let cx =
+                (((ex - x_min) / cell_size).floor() as isize).clamp(0, gw as isize - 1) as usize;
+            let cz =
+                (((ez - z_min) / cell_size).floor() as isize).clamp(0, gd as isize - 1) as usize;
             let idx = all_pts.len();
             all_pts.push([ex, ez]);
             grid[cz * gw + cx].push(idx);

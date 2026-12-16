@@ -233,8 +233,10 @@ pub fn apply_foot_locking_to_clip(
     let mut locked_frames = 0usize;
     let mut clamped_frames = 0usize;
 
-    // 1. Stance-phase horizontal foot locking + ground clamp per leg.
-    for leg in &legs {
+    // 1. Detect stance spans per leg (wrapping across loop seam) and compute target anchors.
+    let n_frames = poses.len();
+    let mut targets: Vec<Vec<Option<Vec3>>> = vec![vec![None; legs.len()]; n_frames];
+    for (li, leg) in legs.iter().enumerate() {
         let foot_pos: Vec<Vec3> = poses
             .iter()
             .map(|p| skel.world_pose_positions(p)[leg.foot])
@@ -242,33 +244,76 @@ pub fn apply_foot_locking_to_clip(
         let stance_h = cfg.ground_y + leg.ankle_clear + cfg.lock_threshold;
         let in_stance: Vec<bool> = foot_pos.iter().map(|p| p.y <= stance_h).collect();
 
+        let mut spans: Vec<Vec<usize>> = Vec::new();
         let mut i = 0usize;
-        while i < in_stance.len() {
+        while i < n_frames {
             if !in_stance[i] {
                 i += 1;
                 continue;
             }
             let start = i;
-            while i < in_stance.len() && in_stance[i] {
+            while i < n_frames && in_stance[i] {
                 i += 1;
             }
-            let end = i;
-            if end - start >= 2 {
-                let mut sum_xz = Vec3::ZERO;
-                for p in &foot_pos[start..end] {
-                    sum_xz += Vec3::new(p.x, 0.0, p.z);
+            spans.push((start..i).collect());
+        }
+        // Merge wrap-around stance spans on looping clips so the seam shares one anchor.
+        if clip.looping && spans.len() >= 2 {
+            let first_starts_zero = spans.first().and_then(|s| s.first()) == Some(&0);
+            let last_ends_end = spans.last().and_then(|s| s.last()) == Some(&(n_frames - 1));
+            if first_starts_zero && last_ends_end {
+                if let Some(tail) = spans.pop() {
+                    if let Some(head) = spans.first_mut() {
+                        head.extend(tail);
+                    }
                 }
-                let anchor = sum_xz / (end - start) as f32;
-                for (k, pose) in poses.iter_mut().enumerate().take(end).skip(start) {
-                    let cur = foot_pos[k];
-                    let target = Vec3::new(
-                        anchor.x,
-                        cur.y.max(cfg.ground_y + leg.ankle_clear),
-                        anchor.z,
-                    );
-                    clamp_leg_to_target(skel, pose, leg, target, cfg.ground_y);
-                    locked_frames += 1;
-                }
+            }
+        }
+        for span in spans {
+            if span.len() < 2 {
+                continue;
+            }
+            let mut sum_xz = Vec3::ZERO;
+            for &k in &span {
+                sum_xz += Vec3::new(foot_pos[k].x, 0.0, foot_pos[k].z);
+            }
+            let anchor = sum_xz / span.len() as f32;
+            for k in span {
+                let cur = foot_pos[k];
+                targets[k][li] = Some(Vec3::new(
+                    anchor.x,
+                    cur.y.max(cfg.ground_y + leg.ankle_clear),
+                    anchor.z,
+                ));
+            }
+        }
+    }
+
+    // Solve all locked legs per frame: apply the max required hip drop once before leg IK
+    // so locking a second leg never pulls the first leg off its planted anchor.
+    for (k, pose) in poses.iter_mut().enumerate() {
+        let world = skel.world_pose_transforms(pose);
+        let mut max_drop = 0.0f32;
+        for (li, leg) in legs.iter().enumerate() {
+            let Some(target_foot) = targets[k][li] else {
+                continue;
+            };
+            let p_upper = world[leg.upper].transform_point3(Vec3::ZERO);
+            let p_lower = world[leg.lower].transform_point3(Vec3::ZERO);
+            let p_foot = world[leg.foot].transform_point3(Vec3::ZERO);
+            let max_reach = (p_lower - p_upper).length() + (p_foot - p_lower).length() - 0.01;
+            let dist = (target_foot - p_upper).length();
+            if dist > max_reach && max_reach > 1e-4 {
+                max_drop = max_drop.max(dist - max_reach);
+            }
+        }
+        if max_drop > 0.0 {
+            pose.translations[legs[0].hips].y -= max_drop;
+        }
+        for (li, leg) in legs.iter().enumerate() {
+            if let Some(target_foot) = targets[k][li] {
+                clamp_leg_to_target(skel, pose, leg, target_foot, cfg.ground_y);
+                locked_frames += 1;
             }
         }
     }

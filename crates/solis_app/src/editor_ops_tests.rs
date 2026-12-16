@@ -119,3 +119,50 @@ fn snap_transform_rotate_to_15_degrees() {
         );
     }
 }
+
+#[test]
+fn join_separate_and_set_origin_roundtrip_with_undo() {
+    let mut ed = editor();
+    ed.select_node(0, false);
+    ed.select_node(1, true);
+    assert_eq!(ed.selected_nodes(), vec![0, 1]);
+
+    // Join left + right into one node.
+    let joined = ed.join_selected().unwrap();
+    assert_eq!(ed.graph.nodes.len(), 1);
+    assert_eq!(joined, 0);
+    assert_eq!(ed.graph.meshes[ed.graph.nodes[0].mesh].indices.len(), 72);
+
+    // Move origin to bottom center without shifting world-space bounds.
+    let world_min_before = ed
+        .graph
+        .world_triangles(0)
+        .iter()
+        .flat_map(|t| t.v)
+        .fold(Vec3::splat(f32::MAX), Vec3::min);
+    let pos = ed.set_origin(0, OriginMode::BottomCenter).unwrap();
+    assert!(
+        (pos.y + 0.5).abs() < 1e-4,
+        "bottom y should be -0.5, got {}",
+        pos.y
+    );
+    let world_min_after = ed
+        .graph
+        .world_triangles(0)
+        .iter()
+        .flat_map(|t| t.v)
+        .fold(Vec3::splat(f32::MAX), Vec3::min);
+    assert!((world_min_before - world_min_after).length() < 1e-4);
+
+    // Separate loose parts back into 2 independent nodes.
+    let extra = ed.separate_loose_parts(0).unwrap();
+    assert_eq!(extra.len(), 1);
+    assert_eq!(ed.graph.nodes.len(), 2);
+
+    // Undo separate -> back to 1 joined node; undo origin -> undo join -> back to original 2.
+    assert!(ed.undo());
+    assert_eq!(ed.graph.nodes.len(), 1);
+    assert!(ed.undo());
+    assert!(ed.undo());
+    assert_eq!(ed.graph.nodes.len(), 2);
+}

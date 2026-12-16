@@ -32,6 +32,7 @@ fn view(ed: &Editor) -> View {
         cam: ed.graph.camera,
         width: 800.0,
         height: 600.0,
+        ortho_half_h: 0.0,
     }
 }
 

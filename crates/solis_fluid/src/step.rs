@@ -106,7 +106,7 @@ impl FluidSim {
             let Some(state) = self.emitters.get_mut(i) else {
                 continue;
             };
-            let pts = nozzle_particles(state, frame_dt, seed);
+            let pts = nozzle_particles(&self.cfg, state, frame_dt, seed);
             let (v, m) = (state.emitter.velocity, state.emitter.material);
             self.append(queue, &pts, v, m);
         }

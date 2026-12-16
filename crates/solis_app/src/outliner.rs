@@ -6,6 +6,7 @@ use solis_core::graph::MIN_SCALE;
 use solis_core::scene::{Material, MaterialKind};
 
 use crate::editor::Editor;
+use crate::editor_ops::OriginMode;
 use crate::gizmo::Mode;
 
 const KINDS: [MaterialKind; 4] = [
@@ -43,21 +44,32 @@ fn vec3_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f64, min: f32) 
     ui.end_row();
 }
 
-/// Outliner: one row per node with a visibility toggle; click selects.
+/// Outliner: one row per node with a visibility toggle; click selects, Shift+click multi-selects.
 pub fn scene_section(ui: &mut egui::Ui, ed: &mut Editor) {
-    header(ui, &format!("SCENE  {} objects", ed.graph.nodes.len()));
+    let sel_count = ed.selected_nodes().len();
+    let title = if sel_count > 1 {
+        format!(
+            "SCENE  {} objects · {} sel",
+            ed.graph.nodes.len(),
+            sel_count
+        )
+    } else {
+        format!("SCENE  {} objects", ed.graph.nodes.len())
+    };
+    header(ui, &title);
     // Scroll the list to a selection made elsewhere (viewport pick, live MCP `select`).
     let last_id = egui::Id::new("outliner_last_selection");
     let last = ui.data(|d| d.get_temp::<Option<usize>>(last_id)).flatten();
     let jump = ed.selected.is_some() && ed.selected != last;
     ui.data_mut(|d| d.insert_temp(last_id, ed.selected));
+    let shift = ui.input(|i| i.modifiers.shift);
     egui::ScrollArea::vertical()
         .id_salt("outliner")
-        .max_height(132.0)
+        .max_height(156.0)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             for i in 0..ed.graph.nodes.len() {
-                let selected = ed.selected == Some(i);
+                let selected = ed.selected == Some(i) || ed.multi_selected.contains(&i);
                 ui.horizontal(|ui| {
                     let n = &mut ed.graph.nodes[i];
                     ui.checkbox(&mut n.visible, "").on_hover_text("Visible (H)");
@@ -68,18 +80,18 @@ pub fn scene_section(ui: &mut egui::Ui, ed: &mut Editor) {
                         name.color(Color32::from_gray(110))
                     };
                     let row = ui.selectable_label(selected, name);
-                    if selected && jump {
+                    if ed.selected == Some(i) && jump {
                         row.scroll_to_me(Some(egui::Align::Center));
                     }
                     if row.clicked() {
-                        ed.selected = Some(i);
+                        ed.select_node(i, shift);
                     }
                 });
             }
         });
 }
 
-/// Transform of the selected node plus the gizmo mode.
+/// Transform of the selected node, gizmo mode, surface snap and object-level mesh ops.
 pub fn object_section(ui: &mut egui::Ui, ed: &mut Editor) {
     header(ui, "OBJECT");
     ui.horizontal(|ui| {
@@ -87,20 +99,64 @@ pub fn object_section(ui: &mut egui::Ui, ed: &mut Editor) {
             ui.selectable_value(&mut ed.mode, m, m.label());
         }
     });
-    let Some(node) = ed.selected.and_then(|s| ed.graph.nodes.get_mut(s)) else {
-        ui.label(dim("Click an object in the viewport"));
+    ui.checkbox(&mut ed.snap_to_surface, "Snap to surface")
+        .on_hover_text("Drop dragged objects onto visible scene surfaces under cursor");
+    let Some(sel) = ed.selected.filter(|&s| s < ed.graph.nodes.len()) else {
+        ui.label(dim(
+            "Click an object in the viewport (Shift+click for multi)",
+        ));
         return;
     };
-    ui.add(egui::TextEdit::singleline(&mut node.name).desired_width(f32::INFINITY));
-    let t = &mut node.transform;
-    egui::Grid::new("transform")
-        .num_columns(2)
-        .spacing([6.0, 3.0])
-        .show(ui, |ui| {
-            vec3_row(ui, "Loc", &mut t.position, 0.005, f32::MIN);
-            vec3_row(ui, "Rot", &mut t.rotation_deg, 0.5, f32::MIN);
-            vec3_row(ui, "Scale", &mut t.scale, 0.005, MIN_SCALE);
+    {
+        let node = &mut ed.graph.nodes[sel];
+        ui.add(egui::TextEdit::singleline(&mut node.name).desired_width(f32::INFINITY));
+        let t = &mut node.transform;
+        egui::Grid::new("transform")
+            .num_columns(2)
+            .spacing([6.0, 3.0])
+            .show(ui, |ui| {
+                vec3_row(ui, "Loc", &mut t.position, 0.005, f32::MIN);
+                vec3_row(ui, "Rot", &mut t.rotation_deg, 0.5, f32::MIN);
+                vec3_row(ui, "Scale", &mut t.scale, 0.005, MIN_SCALE);
+            });
+    }
+    object_ops_row(ui, ed, sel);
+}
+
+/// Compact Join / Separate / Set Origin actions shared by Scene and Model tabs.
+pub fn object_ops_row(ui: &mut egui::Ui, ed: &mut Editor, sel: usize) {
+    let can_join = ed.selected_nodes().len() >= 2;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
+        if ui
+            .add_enabled(can_join, egui::Button::new("Join"))
+            .on_hover_text("Merge all Shift-selected objects into the active object")
+            .clicked()
+        {
+            let _ = ed.join_selected();
+        }
+        if ui
+            .button("Separate")
+            .on_hover_text("Split disconnected mesh islands into separate objects")
+            .clicked()
+        {
+            let _ = ed.separate_loose_parts(sel);
+        }
+        ui.menu_button("Origin", |ui| {
+            if ui.button("To Geometry Center").clicked() {
+                let _ = ed.set_origin(sel, OriginMode::GeometryCenter);
+                ui.close_menu();
+            }
+            if ui.button("To Bottom Center").clicked() {
+                let _ = ed.set_origin(sel, OriginMode::BottomCenter);
+                ui.close_menu();
+            }
+            if ui.button("To World Origin").clicked() {
+                let _ = ed.set_origin(sel, OriginMode::WorldOrigin);
+                ui.close_menu();
+            }
         });
+    });
 }
 
 /// Material of the selected node (shared materials edit every user).

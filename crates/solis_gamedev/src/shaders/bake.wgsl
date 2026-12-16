@@ -19,7 +19,9 @@ struct BakeParams {
     curv_strength: f32,
     hi_tri_count: u32,
     seed: u32,
-    pad: u32,
+    map_flags: u32,
+    bmin: vec4<f32>,
+    inv_extent: vec4<f32>,
 }
 
 struct Node {
@@ -73,6 +75,9 @@ struct CageHit {
 @group(0) @binding(5) var<storage, read_write> out_normal: array<u32>;
 @group(0) @binding(6) var<storage, read_write> out_ao: array<u32>;
 @group(0) @binding(7) var<storage, read_write> out_curv: array<u32>;
+// Optional extra maps packed sequentially (5 planes * width * height when map_flags != 0):
+// 0 = Height, 1 = Thickness, 2 = BentNormal, 3 = Position, 4 = ColorID.
+@group(0) @binding(8) var<storage, read_write> out_extra: array<u32>;
 
 fn safe_inv(d: vec3<f32>) -> vec3<f32> {
     let tiny = select(vec3<f32>(1e-8), vec3<f32>(-1e-8), d < vec3<f32>(0.0));
@@ -297,7 +302,61 @@ fn cosine_hemisphere(n: vec3<f32>, u: vec2<f32>) -> vec3<f32> {
     return normalize(t * x + b * y + n * z);
 }
 
-fn eval_ao(p: vec3<f32>, n: vec3<f32>, ng: vec3<f32>, skip_tri: u32, texel_hash: u32) -> f32 {
+// Closest-hit ray distance against the high-poly BVH (for interior thickness baking).
+fn trace_closest_dist(ro: vec3<f32>, rd: vec3<f32>, tmin: f32, tmax: f32, skip_tri: u32) -> f32 {
+    let inv = safe_inv(rd);
+    var best = tmax;
+    if hit_box_range(ro, inv, nodes[0].bmin, nodes[0].bmax, tmin, best) >= FAR {
+        return best;
+    }
+    var stack: array<u32, 32>;
+    var sp = 0u;
+    var node = 0u;
+    loop {
+        let n = nodes[node];
+        if n.count > 0u {
+            for (var i = 0u; i < n.count; i++) {
+                let ti = n.left_first + i;
+                if ti == skip_tri {
+                    continue;
+                }
+                let r = hit_tri_hi(ro, rd, ti, tmin, best);
+                if r.x > 0.0 && r.x < best {
+                    best = r.x;
+                }
+            }
+            if sp == 0u { break; }
+            sp -= 1u;
+            node = stack[sp];
+            continue;
+        }
+        let c0 = n.left_first;
+        let c1 = c0 + 1u;
+        let d0 = hit_box_range(ro, inv, nodes[c0].bmin, nodes[c0].bmax, tmin, best);
+        let d1 = hit_box_range(ro, inv, nodes[c1].bmin, nodes[c1].bmax, tmin, best);
+        var nn = c0;
+        var ff = c1;
+        var dn = d0;
+        var df = d1;
+        if d1 < d0 {
+            nn = c1; ff = c0; dn = d1; df = d0;
+        }
+        if dn >= FAR {
+            if sp == 0u { break; }
+            sp -= 1u;
+            node = stack[sp];
+            continue;
+        }
+        node = nn;
+        if df < FAR && sp < STACK_SIZE {
+            stack[sp] = ff;
+            sp += 1u;
+        }
+    }
+    return best;
+}
+
+fn eval_ao_bent(p: vec3<f32>, n: vec3<f32>, ng: vec3<f32>, skip_tri: u32, texel_hash: u32) -> vec4<f32> {
     let count = max(params.ao_samples, 1u);
     let eps = max(params.ao_radius * 2e-3, 1e-5);
     let ro = p + ng * eps;
@@ -305,6 +364,7 @@ fn eval_ao(p: vec3<f32>, n: vec3<f32>, ng: vec3<f32>, skip_tri: u32, texel_hash:
     let jy = f32(pcg_hash(texel_hash ^ 0x9e3779b9u)) * (1.0 / 4294967296.0);
     var unoccluded = 0.0;
     var valid = 0.0;
+    var bent = vec3<f32>(0.0);
     for (var s = 0u; s < count; s++) {
         // R2 quasi-random sequence with per-texel Cranley-Patterson rotation.
         let sf = f32(s) + 0.5;
@@ -317,12 +377,41 @@ fn eval_ao(p: vec3<f32>, n: vec3<f32>, ng: vec3<f32>, skip_tri: u32, texel_hash:
         valid += 1.0;
         if !trace_occluded(ro, dir, eps, params.ao_radius, skip_tri) {
             unoccluded += 1.0;
+            bent += dir;
         }
+    }
+    if valid < 1.0 {
+        return vec4<f32>(n, 1.0);
+    }
+    let bn = select(n, normalize(bent), length(bent) > 1e-4);
+    return vec4<f32>(bn, unoccluded / valid);
+}
+
+fn eval_thickness(p: vec3<f32>, n: vec3<f32>, ng: vec3<f32>, skip_tri: u32, texel_hash: u32) -> f32 {
+    let count = clamp(params.ao_samples / 2u, 4u, 64u);
+    let max_d = max(params.ao_radius * 1.5, 1e-4);
+    let eps = max(max_d * 2e-3, 1e-5);
+    let ro = p - ng * eps;
+    let jx = f32(pcg_hash(texel_hash ^ 0x517cc1b7u)) * (1.0 / 4294967296.0);
+    let jy = f32(pcg_hash(texel_hash ^ 0x94d049bbu)) * (1.0 / 4294967296.0);
+    var sum = 0.0;
+    var valid = 0.0;
+    for (var s = 0u; s < count; s++) {
+        let sf = f32(s) + 0.5;
+        let u1 = fract(jx + sf * 0.7548776662);
+        let u2 = fract(jy + sf * 0.5698402910);
+        let dir = cosine_hemisphere(-n, vec2<f32>(u1, u2));
+        if dot(dir, -ng) <= 0.01 {
+            continue;
+        }
+        valid += 1.0;
+        let dist = trace_closest_dist(ro, dir, eps, max_d, skip_tri);
+        sum += clamp(dist / max_d, 0.0, 1.0);
     }
     if valid < 1.0 {
         return 1.0;
     }
-    return unoccluded / valid;
+    return clamp(sum / valid, 0.0, 1.0);
 }
 
 fn eval_curvature_ring(p: vec3<f32>, n: vec3<f32>, u: vec3<f32>, v: vec3<f32>, r: f32) -> vec2<f32> {
@@ -395,11 +484,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let idx = gid.y * params.width + gid.x;
+    let n_texels = params.width * params.height;
+    let flags = params.map_flags;
     let samp = samples[idx];
     if samp.tri_id == NO_HIT {
         out_normal[idx] = pack4x8unorm(vec4<f32>(0.5, 0.5, 1.0, 0.0));
         out_ao[idx] = pack4x8unorm(vec4<f32>(1.0, 1.0, 1.0, 0.0));
         out_curv[idx] = pack4x8unorm(vec4<f32>(0.5, 0.5, 0.5, 0.0));
+        if (flags & 1u) != 0u { out_extra[idx] = pack4x8unorm(vec4<f32>(0.5, 0.5, 0.5, 0.0)); }
+        if (flags & 2u) != 0u { out_extra[n_texels + idx] = pack4x8unorm(vec4<f32>(1.0, 1.0, 1.0, 0.0)); }
+        if (flags & 4u) != 0u { out_extra[2u * n_texels + idx] = pack4x8unorm(vec4<f32>(0.5, 0.5, 1.0, 0.0)); }
+        if (flags & 8u) != 0u { out_extra[3u * n_texels + idx] = pack4x8unorm(vec4<f32>(0.5, 0.5, 0.5, 0.0)); }
+        if (flags & 16u) != 0u { out_extra[4u * n_texels + idx] = pack4x8unorm(vec4<f32>(0.0, 0.0, 0.0, 0.0)); }
         return;
     }
 
@@ -408,6 +504,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var tn_acc = vec3<f32>(0.0);
     var ao_acc = 0.0;
     var curv_acc = 0.0;
+    var height_acc = 0.0;
+    var thick_acc = 0.0;
+    var bent_acc = vec3<f32>(0.0);
+    var pos_acc = vec3<f32>(0.0);
+    var col_acc = vec3<f32>(0.0);
     var count = 0.0;
 
     for (var sy = 0u; sy < ss; sy++) {
@@ -437,18 +538,66 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             tn_acc += normalize(tn_raw);
 
             let sub_hash = pcg_hash(idx * 17u + sy * ss + sx + params.seed * 7919u);
-            ao_acc += eval_ao(h.pos, n_hi, h.geo_normal, h.tri, sub_hash);
+            let ao_bn = eval_ao_bent(h.pos, n_hi, h.geo_normal, h.tri, sub_hash);
+            ao_acc += ao_bn.w;
             curv_acc += eval_curvature(h.pos, n_hi);
+
+            if (flags & 1u) != 0u {
+                let disp = dot(h.pos - pos_low, n_low);
+                let denom = max(2.0 * max(params.cage_offset, params.max_ray_dist), 1e-5);
+                height_acc += clamp(0.5 + disp / denom, 0.0, 1.0);
+            }
+            if (flags & 2u) != 0u {
+                thick_acc += eval_thickness(h.pos, n_hi, h.geo_normal, h.tri, sub_hash);
+            }
+            if (flags & 4u) != 0u {
+                let bn_w = ao_bn.xyz;
+                let bn_t = vec3<f32>(dot(bn_w, t_vec), dot(bn_w, b_vec), max(dot(bn_w, n_low), 0.05));
+                bent_acc += normalize(bn_t);
+            }
+            if (flags & 8u) != 0u {
+                pos_acc += clamp((h.pos - params.bmin.xyz) * params.inv_extent.xyz, vec3<f32>(0.0), vec3<f32>(1.0));
+            }
+            if (flags & 16u) != 0u {
+                if h.hit && h.tri != NO_HIT {
+                    let htr = hi_tris[h.tri];
+                    col_acc += clamp(vec3<f32>(htr.v0.w, htr.e1.w, htr.e2.w), vec3<f32>(0.0), vec3<f32>(1.0));
+                } else {
+                    col_acc += vec3<f32>(0.5);
+                }
+            }
             count += 1.0;
         }
     }
 
-    let tn = normalize(tn_acc / max(count, 1.0));
+    let inv_c = 1.0 / max(count, 1.0);
+    let tn = normalize(tn_acc * inv_c);
     let n_enc = clamp(tn * 0.5 + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
-    let ao = clamp(ao_acc / max(count, 1.0), 0.0, 1.0);
-    let curv = clamp(curv_acc / max(count, 1.0), 0.0, 1.0);
+    let ao = clamp(ao_acc * inv_c, 0.0, 1.0);
+    let curv = clamp(curv_acc * inv_c, 0.0, 1.0);
 
     out_normal[idx] = pack4x8unorm(vec4<f32>(n_enc, 1.0));
     out_ao[idx] = pack4x8unorm(vec4<f32>(ao, ao, ao, 1.0));
     out_curv[idx] = pack4x8unorm(vec4<f32>(curv, curv, curv, 1.0));
+    if (flags & 1u) != 0u {
+        let hv = clamp(height_acc * inv_c, 0.0, 1.0);
+        out_extra[idx] = pack4x8unorm(vec4<f32>(hv, hv, hv, 1.0));
+    }
+    if (flags & 2u) != 0u {
+        let tv = clamp(thick_acc * inv_c, 0.0, 1.0);
+        out_extra[n_texels + idx] = pack4x8unorm(vec4<f32>(tv, tv, tv, 1.0));
+    }
+    if (flags & 4u) != 0u {
+        let bn = normalize(bent_acc * inv_c);
+        let bn_enc = clamp(bn * 0.5 + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
+        out_extra[2u * n_texels + idx] = pack4x8unorm(vec4<f32>(bn_enc, 1.0));
+    }
+    if (flags & 8u) != 0u {
+        let pv = clamp(pos_acc * inv_c, vec3<f32>(0.0), vec3<f32>(1.0));
+        out_extra[3u * n_texels + idx] = pack4x8unorm(vec4<f32>(pv, 1.0));
+    }
+    if (flags & 16u) != 0u {
+        let cv = clamp(col_acc * inv_c, vec3<f32>(0.0), vec3<f32>(1.0));
+        out_extra[4u * n_texels + idx] = pack4x8unorm(vec4<f32>(cv, 1.0));
+    }
 }

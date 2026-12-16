@@ -92,6 +92,274 @@ impl SkinWeights {
     pub fn dominant_joint(&self, v: usize) -> usize {
         self.joints.get(v).map_or(0, |j| j[0] as usize)
     }
+
+    /// Influence weight of `joint` on vertex `v` (`0.0..=1.0`).
+    pub fn weight_of(&self, v: usize, joint: usize) -> f32 {
+        let (Some(js), Some(ws)) = (self.joints.get(v), self.weights.get(v)) else {
+            return 0.0;
+        };
+        let target = joint as u16;
+        let mut sum = 0.0f32;
+        for k in 0..4 {
+            if js[k] == target {
+                sum += ws[k];
+            }
+        }
+        sum.clamp(0.0, 1.0)
+    }
+}
+
+/// Brush mode for interactive 3D skin weight painting.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WeightBrushMode {
+    #[default]
+    Add,
+    Subtract,
+    Smooth,
+}
+
+impl WeightBrushMode {
+    pub const ALL: [Self; 3] = [Self::Add, Self::Subtract, Self::Smooth];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Add => "Add",
+            Self::Subtract => "Sub",
+            Self::Smooth => "Smooth",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "add" | "paint" => Some(Self::Add),
+            "sub" | "subtract" | "erase" => Some(Self::Subtract),
+            "smooth" | "blur" => Some(Self::Smooth),
+            _ => None,
+        }
+    }
+}
+
+fn pack_top4(pairs: &mut [(u16, f32)], fallback_joint: u16) -> ([u16; 4], [f32; 4]) {
+    pairs.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut js = [0u16; 4];
+    let mut ws = [0.0f32; 4];
+    let mut sum = 0.0f32;
+    let mut count = 0usize;
+    for &(j, w) in pairs.iter() {
+        if w <= 1e-6 || !w.is_finite() {
+            continue;
+        }
+        js[count] = j;
+        ws[count] = w;
+        sum += w;
+        count += 1;
+        if count == 4 {
+            break;
+        }
+    }
+    if sum <= 1e-6 {
+        return ([fallback_joint, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
+    }
+    for w in &mut ws {
+        *w /= sum;
+    }
+    (js, ws)
+}
+
+#[derive(Clone, Copy)]
+struct WeightDab {
+    joint: usize,
+    center: Vec3,
+    radius: f32,
+    strength: f32,
+    mode: WeightBrushMode,
+}
+
+fn paint_single_dab(
+    mesh: &Mesh,
+    skeleton: &Skeleton,
+    weights: &mut SkinWeights,
+    dab: WeightDab,
+) -> usize {
+    let positions = &mesh.positions;
+    let indices = &mesh.indices;
+    let r = dab.radius.max(1e-4);
+    let r2 = r * r;
+    let str_c = dab.strength.clamp(0.01, 1.0);
+    let target_j = dab.joint as u16;
+    let fallback_j = skeleton
+        .joints
+        .get(dab.joint)
+        .and_then(|j| j.parent)
+        .or_else(|| (0..skeleton.joints.len()).find(|&k| k != dab.joint))
+        .unwrap_or(0) as u16;
+
+    // Build 1-ring neighbor lookup only for Smooth mode.
+    let mut neighbors: Vec<Vec<usize>> = Vec::new();
+    if dab.mode == WeightBrushMode::Smooth {
+        neighbors.resize_with(positions.len(), Vec::new);
+        for tri in indices.as_chunks::<3>().0 {
+            let [a, b, c] = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+            if a < positions.len() && b < positions.len() && c < positions.len() {
+                neighbors[a].push(b);
+                neighbors[a].push(c);
+                neighbors[b].push(a);
+                neighbors[b].push(c);
+                neighbors[c].push(a);
+                neighbors[c].push(b);
+            }
+        }
+    }
+
+    let orig_j = weights.joints.clone();
+    let orig_w = weights.weights.clone();
+    let mut affected = 0usize;
+
+    for (vi, &p) in positions.iter().enumerate() {
+        let d2 = p.distance_squared(dab.center);
+        if d2 >= r2 {
+            continue;
+        }
+        let q = 1.0 - d2 / r2;
+        let falloff = q * q;
+        let amt = str_c * falloff;
+        if amt <= 1e-6 {
+            continue;
+        }
+        affected += 1;
+
+        let mut map: HashMap<u16, f32> = HashMap::with_capacity(8);
+        for k in 0..4 {
+            if orig_w[vi][k] > 0.0 {
+                *map.entry(orig_j[vi][k]).or_insert(0.0) += orig_w[vi][k];
+            }
+        }
+
+        match dab.mode {
+            WeightBrushMode::Add => {
+                let cur = map.get(&target_j).copied().unwrap_or(0.0);
+                let next = (cur + amt * (1.0 - cur).max(0.15)).clamp(0.0, 1.0);
+                let rem = (1.0 - next).max(0.0);
+                let other_sum: f32 = map
+                    .iter()
+                    .filter(|(&j, _)| j != target_j)
+                    .map(|(_, &w)| w)
+                    .sum();
+                if other_sum > 1e-6 {
+                    for (&j, w) in &mut map {
+                        if j != target_j {
+                            *w *= rem / other_sum;
+                        }
+                    }
+                } else if rem > 1e-6 {
+                    map.insert(fallback_j, rem);
+                }
+                map.insert(target_j, next);
+            }
+            WeightBrushMode::Subtract => {
+                let cur = map.get(&target_j).copied().unwrap_or(0.0);
+                if cur <= 1e-6 {
+                    continue;
+                }
+                let next = (cur - amt).max(0.0);
+                let rem = (1.0 - next).max(0.0);
+                let other_sum: f32 = map
+                    .iter()
+                    .filter(|(&j, _)| j != target_j)
+                    .map(|(_, &w)| w)
+                    .sum();
+                if other_sum > 1e-6 {
+                    for (&j, w) in &mut map {
+                        if j != target_j {
+                            *w *= rem / other_sum;
+                        }
+                    }
+                } else {
+                    map.insert(fallback_j, rem);
+                }
+                map.insert(target_j, next);
+            }
+            WeightBrushMode::Smooth => {
+                let nbs = &neighbors[vi];
+                if nbs.is_empty() {
+                    continue;
+                }
+                let mut avg: HashMap<u16, f32> = HashMap::with_capacity(8);
+                let inv = 1.0 / nbs.len() as f32;
+                for &nb in nbs {
+                    for k in 0..4 {
+                        if orig_w[nb][k] > 0.0 {
+                            *avg.entry(orig_j[nb][k]).or_insert(0.0) += orig_w[nb][k] * inv;
+                        }
+                    }
+                }
+                let blend = amt.clamp(0.0, 0.85);
+                for w in map.values_mut() {
+                    *w *= 1.0 - blend;
+                }
+                for (j, aw) in avg {
+                    *map.entry(j).or_insert(0.0) += aw * blend;
+                }
+            }
+        }
+        let mut pairs: Vec<(u16, f32)> = map.into_iter().collect();
+        let (js, ws) = pack_top4(&mut pairs, fallback_j);
+        weights.joints[vi] = js;
+        weights.weights[vi] = ws;
+    }
+    affected
+}
+
+/// Paints or smooths skin weights for `joint` within a local-space sphere (`center`, `radius`).
+/// Keeps `<= 4` influences per vertex strictly normalized to `1.0`, and mirrors onto the paired
+/// `L <-> R` bone when `symmetry_x` is enabled. Returns count of affected vertices.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_weights_sphere(
+    mesh: &Mesh,
+    skeleton: &Skeleton,
+    weights: &mut SkinWeights,
+    joint: usize,
+    local_center: Vec3,
+    radius: f32,
+    strength: f32,
+    mode: WeightBrushMode,
+    symmetry_x: bool,
+) -> Result<usize, String> {
+    if joint >= skeleton.joints.len() {
+        return Err(format!("joint {joint} out of range"));
+    }
+    if weights.joints.len() != mesh.positions.len() || weights.weights.len() != mesh.positions.len()
+    {
+        return Err("skin weights length does not match mesh vertex count".to_owned());
+    }
+    let mut n = paint_single_dab(
+        mesh,
+        skeleton,
+        weights,
+        WeightDab {
+            joint,
+            center: local_center,
+            radius,
+            strength,
+            mode,
+        },
+    );
+    if symmetry_x && local_center.x.abs() > 1e-4 {
+        let mj = crate::pose_ops::find_mirror_joint(skeleton, joint).unwrap_or(joint);
+        n += paint_single_dab(
+            mesh,
+            skeleton,
+            weights,
+            WeightDab {
+                joint: mj,
+                center: Vec3::new(-local_center.x, local_center.y, local_center.z),
+                radius,
+                strength,
+                mode,
+            },
+        );
+    }
+    Ok(n)
 }
 
 /// Deterministic high-contrast RGB color for a joint index (for weight/skeleton previews).
@@ -151,20 +419,39 @@ fn build_welded(mesh: &Mesh) -> Result<WeldedMesh, String> {
     let cell = (diag * 1e-5).max(1e-7);
     let inv_cell = 1.0 / cell;
 
-    let mut lut: HashMap<(i64, i64, i64), usize> = HashMap::with_capacity(mesh.positions.len());
-    let mut positions = Vec::with_capacity(mesh.positions.len());
+    let cell2 = cell * cell;
+    let mut lut: HashMap<(i64, i64, i64), Vec<usize>> =
+        HashMap::with_capacity(mesh.positions.len());
+    let mut positions: Vec<Vec3> = Vec::with_capacity(mesh.positions.len());
     let mut vert_map = Vec::with_capacity(mesh.positions.len());
     for &p in &mesh.positions {
-        let key = (
-            (p.x * inv_cell).round() as i64,
-            (p.y * inv_cell).round() as i64,
-            (p.z * inv_cell).round() as i64,
-        );
-        let idx = *lut.entry(key).or_insert_with(|| {
-            let i = positions.len();
-            positions.push(p);
-            i
-        });
+        let gx = (p.x * inv_cell).floor() as i64;
+        let gy = (p.y * inv_cell).floor() as i64;
+        let gz = (p.z * inv_cell).floor() as i64;
+        let mut found = None;
+        'cell: for dz in -1..=1 {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if let Some(bucket) = lut.get(&(gx + dx, gy + dy, gz + dz)) {
+                        for &cand in bucket {
+                            if positions[cand].distance_squared(p) <= cell2 {
+                                found = Some(cand);
+                                break 'cell;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let idx = match found {
+            Some(i) => i,
+            None => {
+                let i = positions.len();
+                positions.push(p);
+                lut.entry((gx, gy, gz)).or_default().push(i);
+                i
+            }
+        };
         vert_map.push(idx);
     }
 

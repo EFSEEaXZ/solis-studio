@@ -43,9 +43,27 @@ pub fn f32s(values: impl IntoIterator<Item = f32>) -> String {
     encode(&bytes)
 }
 
+pub fn u16s(values: impl IntoIterator<Item = u16>) -> String {
+    let bytes: Vec<u8> = values.into_iter().flat_map(u16::to_le_bytes).collect();
+    encode(&bytes)
+}
+
 pub fn u32s(values: &[u32]) -> String {
     let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
     encode(&bytes)
+}
+
+pub fn read_u16s(s: &str) -> Result<Vec<u16>> {
+    let bytes = decode(s)?;
+    let (pairs, rest) = bytes.as_chunks::<2>();
+    if !rest.is_empty() {
+        bail!("u16 array length is not a multiple of 2");
+    }
+    Ok(pairs.iter().copied().map(u16::from_le_bytes).collect())
+}
+
+pub fn read_f32s(s: &str) -> Result<Vec<f32>> {
+    Ok(words(s)?.into_iter().map(f32::from_le_bytes).collect())
 }
 
 fn words(s: &str) -> Result<Vec<[u8; 4]>> {

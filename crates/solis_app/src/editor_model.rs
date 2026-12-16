@@ -73,9 +73,25 @@ pub fn default_shape(kind: &str, s: f32) -> Option<Primitive> {
     })
 }
 
-pub fn cell_for(csg: &Csg) -> f32 {
+/// Non-destructive unary CSG modifiers exposed in Studio and live MCP.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CsgMod {
+    Mirror { axis: usize },
+    Array { count: u32, offset: [f32; 3] },
+    Radial { count: u32, axis: usize },
+    Round { radius: f32 },
+    Shell { thickness: f32 },
+    Pop,
+}
+
+pub fn cell_for_density(csg: &Csg, cells_across: f32) -> f32 {
     let b = csg.bounds();
-    ((b.max - b.min).max_element() / CELLS_ACROSS).max(2.5e-4)
+    let cells = cells_across.clamp(24.0, 512.0);
+    ((b.max - b.min).max_element() / cells).max(2.5e-4)
+}
+
+pub fn cell_for(csg: &Csg) -> f32 {
+    cell_for_density(csg, CELLS_ACROSS)
 }
 
 fn uniform(t: &Transform) -> Result<f32, String> {
@@ -206,6 +222,78 @@ impl Editor {
         self.selected = Some(target);
         self.commit_step(before);
         Ok(())
+    }
+
+    /// Wraps `node`'s CSG in a modifier (`Mirror`, `Array`, `Radial`, `Round`, `Shell`) or
+    /// pops the outermost unary modifier (`Pop`), re-meshing cleanly in one undo step.
+    pub fn apply_csg_modifier(&mut self, node: usize, modifier: CsgMod) -> Result<(), String> {
+        let base = self
+            .node_csg(node)
+            .ok_or_else(|| "modifiers work on CSG objects made in Studio".to_owned())?
+            .clone();
+        let next = match modifier {
+            CsgMod::Mirror { axis } => base.mirrored(axis.min(2)),
+            CsgMod::Array { count, offset } => base.array(count.clamp(2, 32), offset),
+            CsgMod::Radial { count, axis } => base.radial(count.clamp(2, 32), axis.min(2)),
+            CsgMod::Round { radius } => base.rounded(radius.clamp(0.0, 1.0)),
+            CsgMod::Shell { thickness } => base.shell(thickness.clamp(1e-4, 1.0)),
+            CsgMod::Pop => base.pop_modifier().ok_or_else(|| {
+                "no unary modifier to pop at the root of this CSG tree".to_owned()
+            })?,
+        };
+        self.replace_node_csg(node, next, CELLS_ACROSS)
+    }
+
+    /// Re-meshes a CSG-backed node with a new CSG tree or surface-nets resolution (`cells_across`).
+    pub fn replace_node_csg(
+        &mut self,
+        node: usize,
+        csg: Csg,
+        cells_across: f32,
+    ) -> Result<(), String> {
+        let n = self
+            .graph
+            .nodes
+            .get(node)
+            .ok_or_else(|| format!("no node {node}"))?;
+        let name = n.name.clone();
+        let material = n.material;
+        let mesh = mesh_csg(&name, &csg, cell_for_density(&csg, cells_across), material)?;
+        let before = self.graph.edit_state();
+        let slot = self.push_mesh(mesh, csg);
+        self.graph.nodes[node].mesh = slot;
+        self.selected = Some(node);
+        self.commit_step(before);
+        Ok(())
+    }
+
+    /// Adds a revolved 2D profile (`Csg::Lathe`) at `at`; one undo step.
+    pub fn add_lathe(
+        &mut self,
+        name: &str,
+        profile: Vec<[f32; 2]>,
+        bevel: f32,
+        at: Vec3,
+    ) -> Result<usize, String> {
+        if profile.len() < 3 {
+            return Err("lathe profile needs at least 3 points".to_owned());
+        }
+        self.add_csg(name, Csg::lathe(profile, bevel), at)
+    }
+
+    /// Adds an extruded 2D polygon (`Csg::Extrude`) at `at`; one undo step.
+    pub fn add_extrude(
+        &mut self,
+        name: &str,
+        profile: Vec<[f32; 2]>,
+        height: f32,
+        bevel: f32,
+        at: Vec3,
+    ) -> Result<usize, String> {
+        if profile.len() < 3 {
+            return Err("extrude profile needs at least 3 points".to_owned());
+        }
+        self.add_csg(name, Csg::extrude(profile, height, bevel), at)
     }
 
     /// Writes the visible scene as .glb (with tangents and embedded PNG textures); returns bytes.

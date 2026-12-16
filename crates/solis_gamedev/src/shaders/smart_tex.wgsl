@@ -67,6 +67,9 @@ struct EvalResult {
 @group(0) @binding(8) var<storage, read_write> out_mr: array<u32>;
 @group(0) @binding(9) var<storage, read_write> out_norm: array<u32>;
 @group(0) @binding(10) var<storage, read_write> out_ao: array<u32>;
+// Optional per-layer hand-painted R8 UV masks packed 4 bytes per u32.
+// A layer references plane `k` via `slope_dir.w = f32(k + 1)` (`0.0` = unmasked).
+@group(0) @binding(11) var<storage, read> paint_masks: array<u32>;
 
 fn pcg(v_in: u32) -> u32 {
     let state = v_in * 747796405u + 2891336453u;
@@ -266,7 +269,19 @@ fn blend_rgb(mode: u32, dst: vec3<f32>, src: vec3<f32>, w: f32) -> vec3<f32> {
     return clamp(mix(dst, blended, w), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-fn eval_stack(p3: vec3<f32>, n_obj: vec3<f32>, ao: f32, curv: f32) -> EvalResult {
+fn sample_paint_mask(slope_w: f32, texel_idx: u32) -> f32 {
+    if slope_w < 0.5 {
+        return 1.0;
+    }
+    let plane = u32(slope_w - 0.5);
+    let n_texels = params.width * params.height;
+    let byte_idx = plane * n_texels + texel_idx;
+    let word = paint_masks[byte_idx >> 2u];
+    let shift = (byte_idx & 3u) * 8u;
+    return f32((word >> shift) & 255u) * (1.0 / 255.0);
+}
+
+fn eval_stack(p3: vec3<f32>, n_obj: vec3<f32>, ao: f32, curv: f32, texel_idx: u32) -> EvalResult {
     var albedo = vec3<f32>(0.5);
     var rough = 0.5;
     var metal = 0.0;
@@ -276,7 +291,7 @@ fn eval_stack(p3: vec3<f32>, n_obj: vec3<f32>, ao: f32, curv: f32) -> EvalResult
     for (var i = 0u; i < count; i++) {
         let l = layers[i];
         let lseed = params.seed + i * 7919u;
-        let m = eval_mask(l, p3, n_obj, ao, curv, lseed);
+        let m = eval_mask(l, p3, n_obj, ao, curv, lseed) * sample_paint_mask(l.slope_dir.w, texel_idx);
         let w = clamp(l.pbr.w * m, 0.0, 1.0);
         if w <= 1e-4 && i > 0u {
             continue;
@@ -292,10 +307,10 @@ fn eval_stack(p3: vec3<f32>, n_obj: vec3<f32>, ao: f32, curv: f32) -> EvalResult
         let l_height = (h_noise - 0.5) * l.pbr.y;
 
         if i == 0u {
-            albedo = l_albedo;
-            rough = l_rough;
-            metal = l_metal;
-            height = l_height;
+            albedo = mix(albedo, l_albedo, w);
+            rough = mix(rough, l_rough, w);
+            metal = mix(metal, l_metal, w);
+            height = mix(height, l_height, w);
         } else {
             albedo = blend_rgb(l.ids.x, albedo, l_albedo, w);
             rough = mix(rough, l_rough, w);
@@ -310,13 +325,13 @@ fn eval_stack(p3: vec3<f32>, n_obj: vec3<f32>, ao: f32, curv: f32) -> EvalResult
 }
 
 // Fast height-only stack evaluation for central-difference micro-normal gradients.
-fn eval_height_only(p3: vec3<f32>, n_obj: vec3<f32>, ao: f32, curv: f32) -> f32 {
+fn eval_height_only(p3: vec3<f32>, n_obj: vec3<f32>, ao: f32, curv: f32, texel_idx: u32) -> f32 {
     var height = 0.0;
     let count = min(params.layer_count, MAX_LAYERS);
     for (var i = 0u; i < count; i++) {
         let l = layers[i];
         let lseed = params.seed + i * 7919u;
-        let m = eval_mask(l, p3, n_obj, ao, curv, lseed);
+        let m = eval_mask(l, p3, n_obj, ao, curv, lseed) * sample_paint_mask(l.slope_dir.w, texel_idx);
         let w = clamp(l.pbr.w * m, 0.0, 1.0);
         if w <= 1e-4 && i > 0u {
             continue;
@@ -324,7 +339,7 @@ fn eval_height_only(p3: vec3<f32>, n_obj: vec3<f32>, ao: f32, curv: f32) -> f32 
         let h_noise = eval_noise(l.ids.y, p3 * l.pbr.z, lseed + 131u);
         let l_height = (h_noise - 0.5) * l.pbr.y;
         if i == 0u {
-            height = l_height;
+            height = l_height * w;
         } else {
             height = mix(height, height + l_height, w);
         }
@@ -411,17 +426,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let ao = unpack4x8unorm(in_ao[idx]).x;
     let curv = unpack4x8unorm(in_curv[idx]).x;
 
-    let center = eval_stack(p3, n_low, ao, curv);
+    let center = eval_stack(p3, n_low, ao, curv, idx);
 
     // 3D central-difference micro-detail normal along tangent/bitangent (antisymmetric
     // under tangent sign flips across UV seams so mirrored/rotated islands stay seamless).
     var final_n = base_n;
     if params.micro_normal_strength > 1e-4 {
         let eps = max(params.grad_eps, 2e-4);
-        let ht_p = eval_height_only(p3 + t_vec * eps, n_low, ao, curv);
-        let ht_m = eval_height_only(p3 - t_vec * eps, n_low, ao, curv);
-        let hb_p = eval_height_only(p3 + b_vec * eps, n_low, ao, curv);
-        let hb_m = eval_height_only(p3 - b_vec * eps, n_low, ao, curv);
+        let ht_p = eval_height_only(p3 + t_vec * eps, n_low, ao, curv, idx);
+        let ht_m = eval_height_only(p3 - t_vec * eps, n_low, ao, curv, idx);
+        let hb_p = eval_height_only(p3 + b_vec * eps, n_low, ao, curv, idx);
+        let hb_m = eval_height_only(p3 - b_vec * eps, n_low, ao, curv, idx);
         let dh_dt = (ht_p - ht_m) / (2.0 * eps);
         let dh_db = (hb_p - hb_m) / (2.0 * eps);
         let bump_scale = params.micro_normal_strength * 0.008;

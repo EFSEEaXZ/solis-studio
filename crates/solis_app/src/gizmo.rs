@@ -6,7 +6,7 @@
 use egui::{Color32, Painter, Pos2, Shape, Stroke};
 use solis_core::glam::{Quat, Vec2, Vec3};
 use solis_core::graph::Transform;
-use solis_core::pick::project;
+use solis_core::pick::{camera_ray, camera_ray_ortho, project, project_ortho};
 use solis_core::scene::Camera;
 
 /// On-screen handle length in pixels.
@@ -53,21 +53,44 @@ impl Mode {
     }
 }
 
-/// Camera plus viewport size in physical pixels.
+/// Camera plus viewport size in physical pixels (`ortho_half_h > 0` enables orthographic mode).
 #[derive(Debug, Clone, Copy)]
 pub struct View {
     pub cam: Camera,
     pub width: f32,
     pub height: f32,
+    pub ortho_half_h: f32,
 }
 
 impl View {
+    pub fn ray(&self, px: f32, py: f32) -> (Vec3, Vec3) {
+        if self.ortho_half_h > 0.0 {
+            camera_ray_ortho(
+                &self.cam,
+                self.width,
+                self.height,
+                self.ortho_half_h,
+                px,
+                py,
+            )
+        } else {
+            camera_ray(&self.cam, self.width, self.height, px, py)
+        }
+    }
+
     pub fn project(&self, p: Vec3) -> Option<Vec2> {
-        project(&self.cam, self.width, self.height, p)
+        if self.ortho_half_h > 0.0 {
+            project_ortho(&self.cam, self.width, self.height, self.ortho_half_h, p)
+        } else {
+            project(&self.cam, self.width, self.height, p)
+        }
     }
 
     /// World length that spans `HANDLE_PX` pixels at the depth of `centre`.
     pub fn handle_len(&self, centre: Vec3) -> f32 {
+        if self.ortho_half_h > 0.0 {
+            return 2.0 * self.ortho_half_h * HANDLE_PX / self.height.max(1.0);
+        }
         let (_, _, f) = self.cam.basis();
         let z = (centre - self.cam.position).dot(f).max(1e-3);
         let tan = (self.cam.vfov_deg.to_radians() * 0.5).tan();
@@ -239,7 +262,18 @@ pub fn draw(
 
 /// Oriented bounding box outline of the selection.
 pub fn draw_box(painter: &Painter, view: &View, corners: &[Vec3; 8], ppp: f32) {
-    let stroke = Stroke::new(1.5_f32, SELECT);
+    draw_box_colored(painter, view, corners, ppp, SELECT, 1.5_f32);
+}
+
+pub fn draw_box_colored(
+    painter: &Painter,
+    view: &View,
+    corners: &[Vec3; 8],
+    ppp: f32,
+    color: Color32,
+    width: f32,
+) {
+    let stroke = Stroke::new(width, color);
     for i in 0..8usize {
         for bit in [1usize, 2, 4] {
             if i & bit != 0 {

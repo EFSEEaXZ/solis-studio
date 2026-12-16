@@ -10,8 +10,8 @@ use solis_core::graph::{SceneGraph, Transform};
 use solis_core::scene::{Camera, Material, Mesh, Scene};
 use solis_core::tonemap::resolve_rgba8;
 use solis_gamedev::{
-    bake_maps, bake_smart_textures, decimate, export_game_glb, unwrap_uv, BakeConfig,
-    DecimateConfig, SmartPreset, SmartTexConfig, UvConfig,
+    bake_maps, bake_smart_textures, decimate, export_engine_pack, export_game_glb, unwrap_uv,
+    BakeConfig, DecimateConfig, EngineTarget, SmartPreset, SmartTexConfig, UvConfig,
 };
 use solis_gpu::{GpuContext, PathTracer};
 
@@ -36,6 +36,7 @@ pub struct TextureAssetOpts {
     pub maps_dir: Option<PathBuf>,
     pub maps_sheet: Option<PathBuf>,
     pub side_by_side: Option<PathBuf>,
+    pub engine: Option<EngineTarget>,
 }
 
 fn pick_mesh(scene: &Scene, name: Option<&str>) -> Result<usize> {
@@ -226,7 +227,16 @@ pub fn run(opts: &RenderOpts, t: &TextureAssetOpts) -> Result<()> {
     let pbr = bake_smart_textures(&ctx, &low_uv, Some(&baked), &stack, &smart_cfg)?;
 
     if let Some(dir) = &t.maps_dir {
-        pbr.save_pngs(dir)?;
+        if let Some(engine) = t.engine {
+            let stem = t
+                .output
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&hi_local.name);
+            export_engine_pack(&pbr, Some(&baked), engine, dir, stem)?;
+        } else {
+            pbr.save_pngs(dir)?;
+        }
     }
     if let Some(sheet_path) = &t.maps_sheet {
         if let Some(p) = sheet_path.parent().filter(|p| !p.as_os_str().is_empty()) {

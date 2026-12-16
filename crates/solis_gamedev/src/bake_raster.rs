@@ -14,7 +14,13 @@ use crate::tangent::compute_tangents;
 
 pub const NO_HIT: u32 = u32::MAX;
 
-/// Uniform parameters for `bake.wgsl` (48 B).
+pub const MAP_FLAG_HEIGHT: u32 = 1 << 0;
+pub const MAP_FLAG_THICKNESS: u32 = 1 << 1;
+pub const MAP_FLAG_BENT_NORMAL: u32 = 1 << 2;
+pub const MAP_FLAG_POSITION: u32 = 1 << 3;
+pub const MAP_FLAG_COLOR_ID: u32 = 1 << 4;
+
+/// Uniform parameters for `bake.wgsl` (80 B).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub struct BakeParams {
@@ -29,7 +35,12 @@ pub struct BakeParams {
     pub curv_strength: f32,
     pub hi_tri_count: u32,
     pub seed: u32,
-    pub pad: u32,
+    /// Bitmask of optional extra baked maps (`MAP_FLAG_*`).
+    pub map_flags: u32,
+    /// Object-space AABB minimum for Position map normalization.
+    pub bmin: [f32; 4],
+    /// Reciprocal AABB extent (`1 / max(bmax - bmin, eps)`) for Position map.
+    pub inv_extent: [f32; 4],
 }
 
 /// High-poly triangle with smooth vertex normals (96 B).
@@ -82,7 +93,7 @@ pub struct DilateParams {
     pub pad: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<BakeParams>() == 48);
+const _: () = assert!(std::mem::size_of::<BakeParams>() == 80);
 const _: () = assert!(std::mem::size_of::<GpuHighTri>() == 96);
 const _: () = assert!(std::mem::size_of::<GpuLowTri>() == 176);
 const _: () = assert!(std::mem::size_of::<GpuTexelSample>() == 16);
@@ -93,8 +104,41 @@ fn lane(v: Vec3) -> [f32; 4] {
     [v.x, v.y, v.z, 0.0]
 }
 
+/// Deterministic vibrant ID color from a material index.
+pub fn material_id_color(mat: u32) -> [f32; 3] {
+    let h = mat.wrapping_mul(0x9e37_79b9);
+    let hue = (h & 0xffff) as f32 / 65536.0;
+    let (s, v) = (0.72_f32, 0.88_f32);
+    let x = hue * 6.0;
+    let c = v * s;
+    let m = v - c;
+    let f = x - x.floor();
+    let (r, g, b) = match (x as u32) % 6 {
+        0 => (c, c * f, 0.0),
+        1 => (c * (1.0 - f), c, 0.0),
+        2 => (0.0, c, c * f),
+        3 => (0.0, c * (1.0 - f), c),
+        4 => (c * f, 0.0, c),
+        _ => (c, 0.0, c * (1.0 - f)),
+    };
+    [r + m, g + m, b + m]
+}
+
+/// Packed high-poly BVH + bounds returned by [`pack_high_poly_ex`].
+pub struct PackedHighPoly {
+    pub tris: Vec<GpuHighTri>,
+    pub nodes: Vec<BvhNode>,
+    pub diag: f32,
+    pub bmin: Vec3,
+    pub inv_extent: Vec3,
+}
+
 /// Builds a SAH BVH and GPU triangle array for the high-poly mesh.
-pub fn pack_high_poly(high: &Mesh) -> Result<(Vec<GpuHighTri>, Vec<BvhNode>, f32), String> {
+/// Optional `tri_colors` supplies per-input-triangle RGB (packed into `v0.w, e1.w, e2.w`).
+pub fn pack_high_poly_ex(
+    high: &Mesh,
+    tri_colors: Option<&[[f32; 3]]>,
+) -> Result<PackedHighPoly, String> {
     if high.positions.is_empty() || high.indices.len() < 3 {
         return Err("high-poly mesh has no triangles".to_owned());
     }
@@ -103,14 +147,18 @@ pub fn pack_high_poly(high: &Mesh) -> Result<(Vec<GpuHighTri>, Vec<BvhNode>, f32
         _ => compute_smooth_normals(&high.positions, &high.indices),
     };
     let mut tris = Vec::with_capacity(high.indices.len() / 3);
+    let mut colors = Vec::with_capacity(high.indices.len() / 3);
     let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
     for &p in &high.positions {
         lo = lo.min(p);
         hi = hi.max(p);
     }
-    let diag = (hi - lo).length().max(1e-4);
+    let ext = (hi - lo).max(Vec3::splat(1e-4));
+    let diag = ext.length().max(1e-4);
+    let inv_ext = Vec3::ONE / ext;
+    let default_col = material_id_color(high.material);
 
-    for tri in high.indices.as_chunks::<3>().0 {
+    for (src_ti, tri) in high.indices.as_chunks::<3>().0.iter().enumerate() {
         let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
         let (Some(&v0), Some(&v1), Some(&v2)) = (
             high.positions.get(i0),
@@ -125,11 +173,15 @@ pub fn pack_high_poly(high: &Mesh) -> Result<(Vec<GpuHighTri>, Vec<BvhNode>, f32
         let n0 = normals[i0].try_normalize().unwrap_or(face_n);
         let n1 = normals[i1].try_normalize().unwrap_or(face_n);
         let n2 = normals[i2].try_normalize().unwrap_or(face_n);
+        let col = tri_colors
+            .and_then(|c| c.get(src_ti).copied())
+            .unwrap_or(default_col);
         tris.push(Triangle {
             v: [v0, v1, v2],
             n: [n0, n1, n2],
             material: 0,
         });
+        colors.push(col);
     }
     if tris.is_empty() {
         return Err("high-poly mesh has no non-degenerate triangles".to_owned());
@@ -139,16 +191,31 @@ pub fn pack_high_poly(high: &Mesh) -> Result<(Vec<GpuHighTri>, Vec<BvhNode>, f32
     let mut gpu_tris = Vec::with_capacity(tris.len());
     for &ti in &bvh.order {
         let t = &tris[ti as usize];
+        let col = colors[ti as usize];
+        let e1 = t.v[1] - t.v[0];
+        let e2 = t.v[2] - t.v[0];
         gpu_tris.push(GpuHighTri {
-            v0: lane(t.v[0]),
-            e1: lane(t.v[1] - t.v[0]),
-            e2: lane(t.v[2] - t.v[0]),
+            v0: [t.v[0].x, t.v[0].y, t.v[0].z, col[0]],
+            e1: [e1.x, e1.y, e1.z, col[1]],
+            e2: [e2.x, e2.y, e2.z, col[2]],
             n0: lane(t.n[0]),
             n1: lane(t.n[1]),
             n2: lane(t.n[2]),
         });
     }
-    Ok((gpu_tris, bvh.nodes, diag))
+    Ok(PackedHighPoly {
+        tris: gpu_tris,
+        nodes: bvh.nodes,
+        diag,
+        bmin: lo,
+        inv_extent: inv_ext,
+    })
+}
+
+/// Builds a SAH BVH and GPU triangle array for the high-poly mesh.
+pub fn pack_high_poly(high: &Mesh) -> Result<(Vec<GpuHighTri>, Vec<BvhNode>, f32), String> {
+    let p = pack_high_poly_ex(high, None)?;
+    Ok((p.tris, p.nodes, p.diag))
 }
 
 /// Closest point on 2D segment AB to P, returning `(t in 0..=1, dist_sq)`.

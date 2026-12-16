@@ -7,18 +7,29 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use solis_core::glam::{EulerRot, Quat, Vec3};
-use solis_rig::{ChannelTarget, Interpolation, RigPreset, SkinConfig, SkinMode, StarterClip};
+use solis_rig::{
+    ChannelTarget, Interpolation, RigPreset, SkinConfig, SkinMode, StarterClip, WeightBrushMode,
+};
 
-use crate::editor::rig::KeyValue;
+use crate::editor::rig::{KeyValue, RigMode};
 use crate::editor::Editor;
 use crate::live::node_arg;
 
-pub const RIG_TOOLS: [&str; 6] = [
+pub const RIG_TOOLS: [&str; 15] = [
     "auto_rig",
+    "move_rig_joint",
+    "edit_bone",
     "skin_mesh",
+    "paint_skin_weights",
     "create_anim_clip",
     "set_keyframe",
+    "pose_joint",
+    "key_pose",
+    "delete_keyframe",
+    "mirror_pose_or_clip",
+    "blend_clips",
     "set_anim_time",
+    "set_rig_ui",
     "export_animated_glb",
 ];
 
@@ -250,8 +261,9 @@ fn set_keyframe(ed: &mut Editor, args: &Value) -> Result<Value> {
         .get("interpolation")
         .and_then(Value::as_str)
         .unwrap_or("linear");
-    let interp = Interpolation::parse(interp_str)
-        .with_context(|| format!("unknown interpolation '{interp_str}' (use linear, step)"))?;
+    let interp = Interpolation::parse(interp_str).with_context(|| {
+        format!("unknown interpolation '{interp_str}' (use linear, cubic, step)")
+    })?;
     let kv = parse_key_value(target, args)?;
 
     ed.set_rig_keyframe(i, clip_idx, joint_idx, target, time, kv, interp)
@@ -325,14 +337,284 @@ fn export_animated_glb_tool(ed: &Editor, args: &Value) -> Result<Value> {
     }))
 }
 
+fn move_rig_joint_tool(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let i = node_arg(ed, args, "node")?;
+    let jval = args
+        .get("joint")
+        .context("missing 'joint' (joint name or index)")?;
+    let joint = resolve_joint(ed, i, jval)?;
+    let arr: Vec<f32> = args
+        .get("position")
+        .and_then(Value::as_array)
+        .context("missing 'position' [x, y, z]")?
+        .iter()
+        .filter_map(Value::as_f64)
+        .map(|f| f as f32)
+        .collect();
+    let pos = <[f32; 3]>::try_from(arr)
+        .map(Vec3::from)
+        .map_err(|_| anyhow!("'position' must be [x, y, z]"))?;
+    let move_children = args
+        .get("move_children")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    ed.move_rig_joint(i, joint, pos, move_children)
+        .map_err(|e| anyhow!(e))?;
+    let name = ed
+        .rig_asset(i)
+        .and_then(|a| a.skeleton.joints.get(joint))
+        .map(|j| j.name.as_str())
+        .unwrap_or("");
+    Ok(json!({
+        "node": ed.graph.nodes[i].name,
+        "joint": name,
+        "position": pos.to_array(),
+        "move_children": move_children,
+    }))
+}
+
+fn opt_vec3(args: &Value, key: &str) -> Result<Option<Vec3>> {
+    let Some(v) = args.get(key).filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let arr: Vec<f32> = v
+        .as_array()
+        .with_context(|| format!("'{key}' must be [x, y, z]"))?
+        .iter()
+        .filter_map(Value::as_f64)
+        .map(|f| f as f32)
+        .filter(|f| f.is_finite())
+        .collect();
+    <[f32; 3]>::try_from(arr)
+        .map(|a| Some(Vec3::from(a)))
+        .map_err(|_| anyhow!("'{key}' must be 3 finite numbers"))
+}
+
+fn edit_bone_tool(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let i = node_arg(ed, args, "node")?;
+    let action = args.get("action").and_then(Value::as_str).unwrap_or("add");
+    match action.trim().to_ascii_lowercase().as_str() {
+        "add" => {
+            let parent = match args.get("parent").filter(|v| !v.is_null()) {
+                Some(pv) => Some(resolve_joint(ed, i, pv)?),
+                None => None,
+            };
+            let name = args.get("name").and_then(Value::as_str).unwrap_or("Bone");
+            let pos = opt_vec3(args, "position")?.context("missing 'position' [x, y, z]")?;
+            let idx = ed
+                .rig_add_bone(i, parent, name, pos)
+                .map_err(|e| anyhow!(e))?;
+            Ok(json!({
+                "node": ed.graph.nodes[i].name,
+                "action": "add",
+                "joint": idx,
+                "name": ed.rig_asset(i).map_or("", |a| a.skeleton.joints[idx].name.as_str()),
+                "joints": ed.rig_asset(i).map_or(0, |a| a.skeleton.joints.len()),
+            }))
+        }
+        "remove" => {
+            let jv = args.get("joint").context("missing 'joint'")?;
+            let j = resolve_joint(ed, i, jv)?;
+            ed.rig_remove_bone(i, j).map_err(|e| anyhow!(e))?;
+            Ok(json!({
+                "node": ed.graph.nodes[i].name,
+                "action": "remove",
+                "joints": ed.rig_asset(i).map_or(0, |a| a.skeleton.joints.len()),
+            }))
+        }
+        "symmetrize" => {
+            let added = ed.rig_symmetrize_bones(i).map_err(|e| anyhow!(e))?;
+            Ok(json!({
+                "node": ed.graph.nodes[i].name,
+                "action": "symmetrize",
+                "added": added,
+                "joints": ed.rig_asset(i).map_or(0, |a| a.skeleton.joints.len()),
+            }))
+        }
+        other => bail!("unknown edit_bone action '{other}' (use add, remove, symmetrize)"),
+    }
+}
+
+fn pose_joint_tool(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let i = node_arg(ed, args, "node")?;
+    let jv = args.get("joint").context("missing 'joint'")?;
+    let j = resolve_joint(ed, i, jv)?;
+    let delta_pos = opt_vec3(args, "delta_pos")?.unwrap_or(Vec3::ZERO);
+    let delta_rot = opt_vec3(args, "rotation_deg")?.map_or(Quat::IDENTITY, |d| {
+        let r = d * (std::f32::consts::PI / 180.0);
+        Quat::from_euler(EulerRot::ZYX, r.z, r.y, r.x)
+    });
+    let scale = opt_vec3(args, "scale")?.unwrap_or(Vec3::ONE);
+    let use_ik = args.get("use_ik").and_then(Value::as_bool).unwrap_or(false);
+    ed.rig_pose_joint(i, j, delta_pos, delta_rot, scale, use_ik)
+        .map_err(|e| anyhow!(e))?;
+    Ok(json!({
+        "node": ed.graph.nodes[i].name,
+        "joint": ed.rig_asset(i).map_or("", |a| a.skeleton.joints[j].name.as_str()),
+        "use_ik": use_ik,
+        "undo_steps": ed.history.undo_len(),
+    }))
+}
+
+fn key_pose_tool(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let i = node_arg(ed, args, "node")?;
+    let joints: Option<Vec<usize>> = match args.get("joints").and_then(Value::as_array) {
+        Some(arr) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                out.push(resolve_joint(ed, i, item)?);
+            }
+            Some(out)
+        }
+        None => None,
+    };
+    let interp = match args.get("interpolation").and_then(Value::as_str) {
+        Some(s) => Some(Interpolation::parse(s).with_context(|| format!("unknown interp '{s}'"))?),
+        None => None,
+    };
+    let keyed = ed
+        .rig_key_pose(i, joints.as_deref(), interp)
+        .map_err(|e| anyhow!(e))?;
+    let asset = ed.rig_asset(i).context("rig missing")?;
+    Ok(json!({
+        "node": ed.graph.nodes[i].name,
+        "keyed_joints": keyed,
+        "time": asset.time,
+        "undo_steps": ed.history.undo_len(),
+    }))
+}
+
+fn delete_keyframe_tool(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let i = node_arg(ed, args, "node")?;
+    let joint = match args.get("joint").filter(|v| !v.is_null()) {
+        Some(jv) => Some(resolve_joint(ed, i, jv)?),
+        None => None,
+    };
+    let time = opt_f32(args, "time")?.context("missing 'time'")?;
+    let tol = opt_f32(args, "tol")?.unwrap_or(0.02);
+    let removed = ed
+        .rig_delete_keyframe(i, joint, time, tol)
+        .map_err(|e| anyhow!(e))?;
+    Ok(json!({
+        "node": ed.graph.nodes[i].name,
+        "removed": removed,
+        "time": time,
+    }))
+}
+
+fn mirror_pose_or_clip_tool(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let i = node_arg(ed, args, "node")?;
+    let mode = args.get("mode").and_then(Value::as_str).unwrap_or("pose");
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "pose" => {
+            ed.rig_mirror_pose(i).map_err(|e| anyhow!(e))?;
+            Ok(json!({"node": ed.graph.nodes[i].name, "mode": "pose", "mirrored": true}))
+        }
+        "clip" => {
+            let ci = match args.get("clip").filter(|v| !v.is_null()) {
+                Some(cv) => resolve_clip(ed, i, cv)?,
+                None => ed.rig_asset(i).context("node has no rig")?.active_clip,
+            };
+            let new_ci = ed.rig_mirror_clip(i, ci).map_err(|e| anyhow!(e))?;
+            let name = ed.rig_asset(i).context("rig missing")?.clips[new_ci]
+                .name
+                .clone();
+            Ok(
+                json!({"node": ed.graph.nodes[i].name, "mode": "clip", "clip_index": new_ci, "name": name}),
+            )
+        }
+        other => bail!("unknown mirror mode '{other}' (use pose, clip)"),
+    }
+}
+
+fn blend_clips_tool(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let i = node_arg(ed, args, "node")?;
+    let from = resolve_clip(ed, i, args.get("from").context("missing 'from' clip")?)?;
+    let to = resolve_clip(ed, i, args.get("to").context("missing 'to' clip")?)?;
+    let name = args.get("name").and_then(Value::as_str);
+    let dur = opt_f32(args, "duration")?.unwrap_or(0.4);
+    let ci = ed
+        .rig_blend_clips(i, from, to, name, dur)
+        .map_err(|e| anyhow!(e))?;
+    let clip = &ed.rig_asset(i).context("rig missing")?.clips[ci];
+    Ok(json!({
+        "node": ed.graph.nodes[i].name,
+        "clip_index": ci,
+        "name": clip.name,
+        "duration": clip.duration,
+        "channels": clip.channels.len(),
+    }))
+}
+
+fn paint_skin_weights_tool(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let i = node_arg(ed, args, "node")?;
+    let j = resolve_joint(ed, i, args.get("joint").context("missing 'joint'")?)?;
+    let center = opt_vec3(args, "center")?.context("missing 'center' [x, y, z]")?;
+    let radius = opt_f32(args, "radius")?.unwrap_or(0.12);
+    let strength = opt_f32(args, "strength")?.unwrap_or(0.5);
+    let mode_str = args.get("mode").and_then(Value::as_str).unwrap_or("add");
+    let mode = WeightBrushMode::parse(mode_str)
+        .with_context(|| format!("unknown weight brush mode '{mode_str}' (add, sub, smooth)"))?;
+    let sym_x = args.get("sym_x").and_then(Value::as_bool).unwrap_or(false);
+    let affected = ed
+        .rig_paint_weights(i, j, center, radius, strength, mode, sym_x)
+        .map_err(|e| anyhow!(e))?;
+    Ok(json!({
+        "node": ed.graph.nodes[i].name,
+        "joint": ed.rig_asset(i).map_or("", |a| a.skeleton.joints[j].name.as_str()),
+        "affected_verts": affected,
+        "mode": mode.label(),
+    }))
+}
+
+fn set_rig_ui_tool(ed: &mut Editor, args: &Value) -> Result<Value> {
+    if let Some(m) = args.get("mode").and_then(Value::as_str) {
+        let rm = match m.trim().to_ascii_lowercase().as_str() {
+            "object" | "obj" => RigMode::Object,
+            "pose" => RigMode::Pose,
+            "rest" | "rest_edit" => RigMode::RestEdit,
+            "weight" | "weight_paint" => RigMode::WeightPaint,
+            other => bail!("unknown rig mode '{other}' (use object, pose, rest, weight)"),
+        };
+        ed.set_rig_mode(rm);
+    }
+    if let Some(tl) = args.get("timeline_open").and_then(Value::as_bool) {
+        ed.rig.timeline_open = tl;
+    }
+    if let Some(sk) = args.get("show_skeleton").and_then(Value::as_bool) {
+        ed.rig.show_skeleton = sk;
+    }
+    if let Some(jv) = args.get("joint").filter(|v| !v.is_null()) {
+        if let Some(sel) = ed.selected {
+            let j = resolve_joint(ed, sel, jv)?;
+            ed.rig.selected_joint = j;
+        }
+    }
+    Ok(json!({
+        "mode": ed.rig.mode.label(),
+        "timeline_open": ed.rig.timeline_open,
+        "selected_joint": ed.rig.selected_joint,
+        "show_skeleton": ed.rig.show_skeleton,
+    }))
+}
+
 /// Live MCP dispatch for rigging & animation tools.
 pub fn rig_tool(ed: &mut Editor, tool: &str, args: &Value) -> Option<Result<Value>> {
     Some(match tool {
         "auto_rig" => auto_rig(ed, args),
+        "move_rig_joint" => move_rig_joint_tool(ed, args),
+        "edit_bone" => edit_bone_tool(ed, args),
         "skin_mesh" => skin_mesh_tool(ed, args),
+        "paint_skin_weights" => paint_skin_weights_tool(ed, args),
         "create_anim_clip" => create_anim_clip(ed, args),
         "set_keyframe" => set_keyframe(ed, args),
+        "pose_joint" => pose_joint_tool(ed, args),
+        "key_pose" => key_pose_tool(ed, args),
+        "delete_keyframe" => delete_keyframe_tool(ed, args),
+        "mirror_pose_or_clip" => mirror_pose_or_clip_tool(ed, args),
+        "blend_clips" => blend_clips_tool(ed, args),
         "set_anim_time" => set_anim_time(ed, args),
+        "set_rig_ui" => set_rig_ui_tool(ed, args),
         "export_animated_glb" => export_animated_glb_tool(ed, args),
         _ => return None,
     })
@@ -353,6 +635,17 @@ pub fn rig_schemas(node: &Value) -> Vec<Value> {
             json!({
                 "node": node,
                 "preset": {"type": "string", "enum": ["humanoid", "quadruped", "chain"], "default": "humanoid"}
+            }),
+        ),
+        tool(
+            "move_rig_joint",
+            "Move a skeleton joint in rest space (clears outdated skin weights). One undo step.",
+            &["node", "joint", "position"],
+            json!({
+                "node": node,
+                "joint": {"type": ["string", "integer"]},
+                "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "move_children": {"type": "boolean", "default": false}
             }),
         ),
         tool(
@@ -390,7 +683,101 @@ pub fn rig_schemas(node: &Value) -> Vec<Value> {
                 "target": {"type": "string", "enum": ["translation", "rotation", "scale"]},
                 "time": {"type": "number"},
                 "value": {"type": "array", "items": {"type": "number"}},
-                "interpolation": {"type": "string", "enum": ["linear", "step"], "default": "linear"}
+                "interpolation": {"type": "string", "enum": ["linear", "cubic", "step"], "default": "linear"}
+            }),
+        ),
+        tool(
+            "edit_bone",
+            "Add, remove or symmetrize (L->R) custom bones on a rigged skeleton. One undo step.",
+            &["node", "action"],
+            json!({
+                "node": node,
+                "action": {"type": "string", "enum": ["add", "remove", "symmetrize"]},
+                "parent": {"type": ["string", "integer", "null"]},
+                "name": {"type": "string"},
+                "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "joint": {"type": ["string", "integer"]}
+            }),
+        ),
+        tool(
+            "pose_joint",
+            "Pose a bone interactively via FK (delta_pos, rotation_deg, scale) or 2-Bone IK (`use_ik: true`). One undo step.",
+            &["node", "joint"],
+            json!({
+                "node": node,
+                "joint": {"type": ["string", "integer"]},
+                "delta_pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "rotation_deg": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "scale": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "use_ik": {"type": "boolean", "default": false}
+            }),
+        ),
+        tool(
+            "key_pose",
+            "Insert keyframes from the current pose at the current playhead time for specified (or all modified) bones. One undo step.",
+            &["node"],
+            json!({
+                "node": node,
+                "joints": {"type": "array", "items": {"type": ["string", "integer"]}},
+                "interpolation": {"type": "string", "enum": ["linear", "cubic", "step"]}
+            }),
+        ),
+        tool(
+            "delete_keyframe",
+            "Delete keyframes near `time` on one joint (or all joints when omitted). One undo step.",
+            &["node", "time"],
+            json!({
+                "node": node,
+                "joint": {"type": ["string", "integer", "null"]},
+                "time": {"type": "number"},
+                "tol": {"type": "number", "default": 0.02}
+            }),
+        ),
+        tool(
+            "mirror_pose_or_clip",
+            "Mirror the current pose or a full animation clip across X = 0 (L <-> R). One undo step.",
+            &["node"],
+            json!({
+                "node": node,
+                "mode": {"type": "string", "enum": ["pose", "clip"], "default": "pose"},
+                "clip": {"type": ["string", "integer", "null"]}
+            }),
+        ),
+        tool(
+            "blend_clips",
+            "Bake a smooth crossfade transition clip blending `from` into `to` over `duration` seconds. One undo step.",
+            &["node", "from", "to"],
+            json!({
+                "node": node,
+                "from": {"type": ["string", "integer"]},
+                "to": {"type": ["string", "integer"]},
+                "name": {"type": "string"},
+                "duration": {"type": "number", "default": 0.4}
+            }),
+        ),
+        tool(
+            "paint_skin_weights",
+            "Paint or smooth bone skin weights inside a local-space sphere (`add`, `sub`, `smooth`, optional `sym_x`). One undo step.",
+            &["node", "joint", "center"],
+            json!({
+                "node": node,
+                "joint": {"type": ["string", "integer"]},
+                "center": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "radius": {"type": "number", "default": 0.12},
+                "strength": {"type": "number", "default": 0.5},
+                "mode": {"type": "string", "enum": ["add", "sub", "smooth"], "default": "add"},
+                "sym_x": {"type": "boolean", "default": false}
+            }),
+        ),
+        tool(
+            "set_rig_ui",
+            "Switch interactive rig viewport mode (`object`, `pose`, `rest`, `weight`), toggle Timeline window or select a bone.",
+            &[],
+            json!({
+                "mode": {"type": "string", "enum": ["object", "pose", "rest", "weight"]},
+                "timeline_open": {"type": "boolean"},
+                "show_skeleton": {"type": "boolean"},
+                "joint": {"type": ["string", "integer", "null"]}
             }),
         ),
         tool(

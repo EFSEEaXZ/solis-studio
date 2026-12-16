@@ -4,7 +4,9 @@ use glam::{Quat, Vec3};
 use serde_json::{json, Value};
 use solis_core::graph::Transform;
 use solis_core::scene::{Camera, Material, Mesh, Texture};
-use solis_rig::{AnimationClip, ChannelTarget, ChannelValues, Skeleton, SkinWeights};
+use solis_rig::{
+    AnimationClip, ChannelTarget, ChannelValues, Interpolation, Skeleton, SkinWeights,
+};
 
 use crate::glb::GlbBuilder;
 
@@ -17,18 +19,17 @@ fn unit_quat(q: Quat) -> Quat {
     }
 }
 
-pub(crate) fn push_skin(
-    b: &mut GlbBuilder,
+/// Appends the skeleton's joint nodes (parent-child hierarchy) and returns `(joint_nodes, root_nodes)`.
+pub(crate) fn push_joint_nodes(
     skeleton: &Skeleton,
     nodes: &mut Vec<Value>,
-) -> Result<(usize, Vec<usize>), String> {
+) -> Result<(Vec<usize>, Vec<usize>), String> {
     if skeleton.joints.is_empty() {
         return Err("cannot export empty skeleton".to_owned());
     }
     let joint_base = nodes.len();
     let mut root_nodes = Vec::new();
     let mut joint_nodes = Vec::with_capacity(skeleton.joints.len());
-    let mut ibm_data = Vec::with_capacity(skeleton.joints.len() * 16);
 
     for (i, j) in skeleton.joints.iter().enumerate() {
         let node_idx = joint_base + i;
@@ -51,6 +52,18 @@ pub(crate) fn push_skin(
             node["children"] = json!(children);
         }
         nodes.push(node);
+    }
+    Ok((joint_nodes, root_nodes))
+}
+
+pub(crate) fn push_skin(
+    b: &mut GlbBuilder,
+    skeleton: &Skeleton,
+    nodes: &mut Vec<Value>,
+) -> Result<(usize, Vec<usize>), String> {
+    let (joint_nodes, root_nodes) = push_joint_nodes(skeleton, nodes)?;
+    let mut ibm_data = Vec::with_capacity(skeleton.joints.len() * 16);
+    for j in &skeleton.joints {
         // glTF 2.0 MAT4 is column-major (matches glam::Mat4::to_cols_array).
         ibm_data.extend_from_slice(&j.inverse_bind_matrix.to_cols_array());
     }
@@ -92,7 +105,14 @@ pub(crate) fn push_animations_with_morphs(
     for clip in clips {
         let mut samplers = Vec::new();
         let mut channels = Vec::new();
-        for ch in &clip.channels {
+        for raw_ch in &clip.channels {
+            let baked;
+            let ch = if raw_ch.interpolation == Interpolation::Cubic && raw_ch.times.len() >= 2 {
+                baked = raw_ch.bake_linear(30.0);
+                &baked
+            } else {
+                raw_ch
+            };
             let is_weights = ch.target == ChannelTarget::Weights;
             if is_weights {
                 if morph_count == 0 || ch.times.is_empty() || ch.times.len() != ch.values.len() {

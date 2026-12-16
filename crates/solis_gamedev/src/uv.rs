@@ -4,12 +4,12 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use solis_core::scene::Mesh;
 
 use crate::decimate::compute_smooth_normals;
 use crate::tangent::compute_tangents;
-use crate::uv_charts::{build_charts, Chart};
+use crate::uv_charts::{build_charts_with_seams, Chart};
 use crate::uv_geom::{cross2, tris_overlap_2d};
 
 /// Configuration for automatic UV unwrapping.
@@ -251,8 +251,63 @@ fn try_pack(
     Some(out)
 }
 
+/// Welds vertices sharing identical quantized 3D position (and matching normal when
+/// `keep_hard_normals` is true) so flat-shaded quads/caps merge into clean planar UV charts.
+fn weld_for_uv(mesh: &Mesh, keep_hard_normals: bool) -> (Vec<Vec3>, Vec<Vec3>, Vec<u32>) {
+    let raw_nrm = match &mesh.normals {
+        Some(n) if n.len() == mesh.positions.len() => n.clone(),
+        _ => compute_smooth_normals(&mesh.positions, &mesh.indices),
+    };
+    let mut lut: HashMap<(i64, i64, i64, i32, i32, i32), u32> =
+        HashMap::with_capacity(mesh.positions.len());
+    let mut pos = Vec::with_capacity(mesh.positions.len());
+    let mut nrm = Vec::with_capacity(mesh.positions.len());
+    let mut remap = vec![0u32; mesh.positions.len()];
+    for (i, (&p, &n)) in mesh.positions.iter().zip(raw_nrm.iter()).enumerate() {
+        let (nx, ny, nz) = if keep_hard_normals {
+            (
+                (n.x * 1e2).round() as i32,
+                (n.y * 1e2).round() as i32,
+                (n.z * 1e2).round() as i32,
+            )
+        } else {
+            (0, 0, 0)
+        };
+        let key = (
+            (p.x * 1e4).round() as i64,
+            (p.y * 1e4).round() as i64,
+            (p.z * 1e4).round() as i64,
+            nx,
+            ny,
+            nz,
+        );
+        let id = *lut.entry(key).or_insert_with(|| {
+            let next = pos.len() as u32;
+            pos.push(p);
+            nrm.push(n);
+            next
+        });
+        remap[i] = id;
+    }
+    let idx: Vec<u32> = mesh.indices.iter().map(|&i| remap[i as usize]).collect();
+    if !keep_hard_normals {
+        nrm = compute_smooth_normals(&pos, &idx);
+    }
+    (pos, nrm, idx)
+}
+
 /// Automatically unwraps `mesh` into [0, 1]^2 with honest pixel margin and MikkTSpace tangents.
 pub fn unwrap_uv(mesh: &Mesh, cfg: &UvConfig) -> Result<(Mesh, UvStats), String> {
+    unwrap_uv_with_seams(mesh, cfg, &[], false)
+}
+
+/// Unwraps `mesh` into [0, 1]^2 while respecting user-marked 3D seam edge endpoints.
+pub fn unwrap_uv_with_seams(
+    mesh: &Mesh,
+    cfg: &UvConfig,
+    seam_segments: &[[Vec3; 2]],
+    seams_only: bool,
+) -> Result<(Mesh, UvStats), String> {
     let t0 = Instant::now();
     if mesh.positions.is_empty() || mesh.indices.len() < 3 {
         return Err("mesh has no triangles to unwrap".to_owned());
@@ -263,12 +318,16 @@ pub fn unwrap_uv(mesh: &Mesh, cfg: &UvConfig) -> Result<(Mesh, UvStats), String>
     let tex_size = cfg.texture_size.max(64) as f32;
     let margin = (cfg.margin_px.max(1) as f32).min(tex_size * 0.1);
 
-    let normals = match &mesh.normals {
-        Some(n) if n.len() == mesh.positions.len() => n.clone(),
-        _ => compute_smooth_normals(&mesh.positions, &mesh.indices),
-    };
+    let keep_hard = seam_segments.is_empty() && !seams_only;
+    let (positions, normals, indices) = weld_for_uv(mesh, keep_hard);
 
-    let charts = build_charts(&mesh.positions, &mesh.indices, cfg.angle_limit_deg);
+    let charts = build_charts_with_seams(
+        &positions,
+        &indices,
+        cfg.angle_limit_deg,
+        seam_segments,
+        seams_only,
+    );
     if charts.is_empty() {
         return Err("failed to build UV charts".to_owned());
     }
@@ -357,7 +416,7 @@ pub fn unwrap_uv(mesh: &Mesh, cfg: &UvConfig) -> Result<(Mesh, UvStats), String>
                 Vec2::new(pl.x + half_m + u.x, pl.y + half_m + u.y)
             };
             let uv = (placed * inv_tex).clamp(Vec2::splat(1e-6), Vec2::splat(1.0 - 1e-6));
-            out_pos.push(mesh.positions[ov as usize]);
+            out_pos.push(positions[ov as usize]);
             out_nrm.push(normals[ov as usize]);
             out_uv.push(uv);
         }
@@ -463,4 +522,88 @@ pub fn count_uv_overlaps(mesh: &Mesh) -> usize {
         }
     }
     overlaps
+}
+
+/// Connected UV islands as lists of mesh vertex indices (by shared triangle index connectivity).
+pub fn uv_islands(mesh: &Mesh) -> Vec<Vec<usize>> {
+    let nv = mesh.positions.len();
+    if nv == 0 || mesh.uvs.is_none() {
+        return Vec::new();
+    }
+    let mut parent: Vec<usize> = (0..nv).collect();
+    fn find(p: &mut [usize], mut x: usize) -> usize {
+        while p[x] != x {
+            p[x] = p[p[x]];
+            x = p[x];
+        }
+        x
+    }
+    let mut used = vec![false; nv];
+    for tri in mesh.indices.as_chunks::<3>().0 {
+        let [a, b, c] = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+        used[a] = true;
+        used[b] = true;
+        used[c] = true;
+        let ra = find(&mut parent, a);
+        let rb = find(&mut parent, b);
+        if ra != rb {
+            parent[rb] = ra;
+        }
+        let rc = find(&mut parent, c);
+        if ra != rc {
+            parent[rc] = ra;
+        }
+    }
+    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut order = Vec::new();
+    for (v, &is_used) in used.iter().enumerate() {
+        if !is_used {
+            continue;
+        }
+        let r = find(&mut parent, v);
+        let entry = groups.entry(r).or_insert_with(|| {
+            order.push(r);
+            Vec::new()
+        });
+        entry.push(v);
+    }
+    order
+        .into_iter()
+        .filter_map(|r| groups.remove(&r))
+        .collect()
+}
+
+/// Translates, rotates (`rot_rad` around island center) and scales a UV island, recomputing
+/// MikkTSpace tangents so normal maps stay aligned with the rotated UV axes.
+pub fn transform_uv_island(
+    mesh: &mut Mesh,
+    island_verts: &[usize],
+    delta: Vec2,
+    rot_rad: f32,
+    scale: f32,
+) -> Result<(), String> {
+    let uvs = mesh.uvs.as_mut().ok_or("mesh has no UVs")?;
+    let valid: Vec<usize> = island_verts
+        .iter()
+        .copied()
+        .filter(|&v| v < uvs.len())
+        .collect();
+    if valid.is_empty() {
+        return Ok(());
+    }
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for &v in &valid {
+        lo = lo.min(uvs[v]);
+        hi = hi.max(uvs[v]);
+    }
+    let center = (lo + hi) * 0.5;
+    let (s, c) = rot_rad.sin_cos();
+    let sc = scale.clamp(0.05, 10.0);
+    for &v in &valid {
+        let d = (uvs[v] - center) * sc;
+        let r = Vec2::new(d.x * c - d.y * s, d.x * s + d.y * c);
+        uvs[v] = center + r + delta;
+    }
+    compute_tangents(mesh)?;
+    Ok(())
 }

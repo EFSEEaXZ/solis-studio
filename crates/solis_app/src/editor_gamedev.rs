@@ -5,16 +5,133 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
+use egui::{Color32, Pos2, Stroke};
+use solis_core::glam::{Vec2, Vec3};
 use solis_core::graph::{transform_mesh, Node, Transform};
+use solis_core::history::EditState;
 use solis_core::scene::{MaterialKind, Mesh};
 use solis_gamedev::{
-    bake_maps, decimate, export_game_glb, generate_lods, unwrap_uv, BakeConfig, BakeStats,
-    BakedMaps, DecimateConfig, DecimateStats, UvConfig, UvStats,
+    bake_maps_with, compute_smooth_normals, compute_tangents, decimate, export_game_glb,
+    generate_lods, transform_uv_island, unwrap_uv_with_seams, uv_islands, BakeConfig, BakeStats,
+    BakedMaps, DecimateConfig, DecimateStats, EngineTarget, SmartPreset, SmartTexConfig, UvConfig,
+    UvStats,
 };
 use solis_gpu::GpuContext;
-use solis_phys::{ColliderKind, CollisionProxy, DecomposeStats};
+use solis_phys::{ColliderKind, CollisionProxy, DecomposeConfig, DecomposeStats};
 
 use super::Editor;
+use crate::gizmo::View;
+
+/// One-click end-to-end game asset presets (retopo + LODs + UV + Bake + Smart PBR + Colliders).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum AssetProfile {
+    #[default]
+    Prop,
+    Hero,
+    Environment,
+    Mobile,
+}
+
+impl AssetProfile {
+    pub const ALL: [Self; 4] = [Self::Prop, Self::Hero, Self::Environment, Self::Mobile];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Prop => "Prop",
+            Self::Hero => "Hero",
+            Self::Environment => "Environment",
+            Self::Mobile => "Mobile",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Prop => "prop",
+            Self::Hero => "hero",
+            Self::Environment => "environment",
+            Self::Mobile => "mobile",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "prop" => Some(Self::Prop),
+            "hero" | "character" => Some(Self::Hero),
+            "environment" | "env" => Some(Self::Environment),
+            "mobile" | "low" => Some(Self::Mobile),
+            _ => None,
+        }
+    }
+
+    pub fn spec(self) -> ProfileSpec {
+        match self {
+            Self::Prop => ProfileSpec {
+                target_tris: 2500,
+                lods: &[2500, 1000, 400],
+                resolution: 1024,
+                margin_px: 4,
+                ao_samples: 48,
+                preset: SmartPreset::WornSteel,
+                collider_kind: ColliderKind::MultiHull,
+                collider_hulls: 6,
+            },
+            Self::Hero => ProfileSpec {
+                target_tris: 8000,
+                lods: &[8000, 3500, 1200],
+                resolution: 2048,
+                margin_px: 6,
+                ao_samples: 64,
+                preset: SmartPreset::PaintedArmor,
+                collider_kind: ColliderKind::MultiHull,
+                collider_hulls: 10,
+            },
+            Self::Environment => ProfileSpec {
+                target_tris: 4000,
+                lods: &[4000, 1600, 600],
+                resolution: 1024,
+                margin_px: 4,
+                ao_samples: 32,
+                preset: SmartPreset::MossyStone,
+                collider_kind: ColliderKind::ConvexHull,
+                collider_hulls: 4,
+            },
+            Self::Mobile => ProfileSpec {
+                target_tris: 800,
+                lods: &[800, 350],
+                resolution: 512,
+                margin_px: 2,
+                ao_samples: 24,
+                preset: SmartPreset::StylizedWood,
+                collider_kind: ColliderKind::Box,
+                collider_hulls: 2,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ProfileSpec {
+    pub target_tris: usize,
+    pub lods: &'static [usize],
+    pub resolution: u32,
+    pub margin_px: u32,
+    pub ao_samples: u32,
+    pub preset: SmartPreset,
+    pub collider_kind: ColliderKind,
+    pub collider_hulls: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct PipelineReport {
+    pub profile: AssetProfile,
+    pub output_tris: usize,
+    pub lod_count: usize,
+    pub uv_islands: usize,
+    pub resolution: u32,
+    pub hull_count: usize,
+    pub glb_bytes: Option<usize>,
+    pub pack_files: usize,
+}
 
 /// Inspector widget settings and cached high-poly / bake links for Studio.
 #[derive(Debug, Clone)]
@@ -25,13 +142,31 @@ pub struct GameDevState {
     pub texture_size: u32,
     pub margin_px: u32,
     pub angle_limit_deg: f32,
+    /// Optional explicit High-Poly source node (`None` = auto pre-decimation mesh).
+    pub high_node: Option<usize>,
     /// 0.0 means automatic (`0.035 * diag`).
     pub cage_offset: f32,
+    /// 0.0 means automatic (`0.045 * diag`).
+    pub max_ray_dist: f32,
+    /// 0.0 means automatic (`0.25 * diag`).
+    pub ao_radius: f32,
+    /// 0.0 means automatic (`0.085 * diag`).
+    pub curvature_strength: f32,
     pub ao_samples: u32,
+    pub supersample: u32,
+    pub bake_height: bool,
+    pub bake_thickness: bool,
+    pub bake_bent_normal: bool,
+    pub bake_position: bool,
+    pub bake_color_id: bool,
+    pub show_cage: bool,
+    pub profile: AssetProfile,
     pub export_path: String,
     pub status: Option<String>,
     /// Deferred UI bake request executed on the next `Editor::sync` with the GPU context.
     pub pending_bake: Option<usize>,
+    /// Deferred 1-click asset pipeline `(node, profile, aspect)`.
+    pub pending_pipeline: Option<(usize, AssetProfile, f32)>,
     /// Maps a derived low-poly / UV-unwrapped mesh slot back to its original high-poly mesh
     /// slot (mesh indices are append-only, so undo / sculpt / CSG edits never pick a stale mesh).
     pub high_source: HashMap<usize, usize>,
@@ -49,6 +184,7 @@ pub struct GameDevState {
     pub collider_max_verts: u32,
     pub show_colliders: bool,
     pub last_colliders: Option<DecomposeStats>,
+    pub uv_viewer: crate::uv_viewer::UvViewerState,
 }
 
 impl Default for GameDevState {
@@ -60,11 +196,24 @@ impl Default for GameDevState {
             texture_size: 1024,
             margin_px: 4,
             angle_limit_deg: 52.0,
+            high_node: None,
             cage_offset: 0.0,
+            max_ray_dist: 0.0,
+            ao_radius: 0.0,
+            curvature_strength: 0.0,
             ao_samples: 64,
+            supersample: 2,
+            bake_height: false,
+            bake_thickness: false,
+            bake_bent_normal: false,
+            bake_position: false,
+            bake_color_id: false,
+            show_cage: false,
+            profile: AssetProfile::Prop,
             export_path: "game_asset.glb".to_owned(),
             status: None,
             pending_bake: None,
+            pending_pipeline: None,
             high_source: HashMap::new(),
             baked: HashMap::new(),
             baked_by_mesh: HashMap::new(),
@@ -77,6 +226,7 @@ impl Default for GameDevState {
             collider_max_verts: 32,
             show_colliders: false,
             last_colliders: None,
+            uv_viewer: Default::default(),
         }
     }
 }
@@ -154,31 +304,134 @@ impl Editor {
         Ok((stats, lod_nodes))
     }
 
-    /// Unwraps `node` into [0, 1]^2 with MikkTSpace tangents. One undo step.
+    /// Unwraps `node` into [0, 1]^2 with MikkTSpace tangents (respecting marked 3D UV seams if any).
     pub fn unwrap_node_uv(&mut self, node: usize, cfg: &UvConfig) -> Result<UvStats, String> {
+        self.unwrap_node_uv_with_seams(node, cfg, false)
+    }
+
+    /// Seam-aware UV unwrap for `node`; when `seams_only` is true, charts split strictly along
+    /// user-marked 3D seam edges instead of normal-angle thresholds. One undo step.
+    pub fn unwrap_node_uv_with_seams(
+        &mut self,
+        node: usize,
+        cfg: &UvConfig,
+        seams_only: bool,
+    ) -> Result<UvStats, String> {
         let n = self
             .graph
             .nodes
             .get(node)
             .ok_or_else(|| format!("no node {node}"))?;
+        let prev_mesh_idx = n.mesh;
         let src = self
             .graph
             .meshes
-            .get(n.mesh)
+            .get(prev_mesh_idx)
             .ok_or_else(|| "node uses a missing mesh".to_owned())?
             .clone();
-        let (unwrapped, stats) = unwrap_uv(&src, cfg)?;
+        let seams = self.poly_seam_segments(node);
+        let strict = seams_only && !seams.is_empty();
+        let (unwrapped, stats) = unwrap_uv_with_seams(&src, cfg, &seams, strict)?;
 
         let before = self.graph.edit_state();
-        let prev_mesh_idx = self.graph.nodes[node].mesh;
         let mi = self.push_plain_mesh(unwrapped);
-        if let Some(&hi) = self.gamedev.high_source.get(&prev_mesh_idx) {
-            self.gamedev.high_source.insert(mi, hi);
-        }
+        self.carry_mesh_metadata(prev_mesh_idx, mi);
         self.graph.nodes[node].mesh = mi;
         self.gamedev.last_uv = Some(stats);
+        self.smart_tex.tex_gen = self.smart_tex.tex_gen.wrapping_add(1);
         self.commit_step(before);
         Ok(stats)
+    }
+
+    fn carry_mesh_metadata(&mut self, prev: usize, next: usize) {
+        if let Some(&hi) = self.gamedev.high_source.get(&prev) {
+            self.gamedev.high_source.insert(next, hi);
+        }
+        if let Some(pm) = self.poly.meshes.get(&prev).cloned() {
+            self.poly.meshes.insert(next, pm);
+        }
+        if let Some(mods) = self.poly.modifiers.get(&prev).cloned() {
+            self.poly.modifiers.insert(next, mods);
+        }
+    }
+
+    /// Translates, rotates (`rot_rad`) and scales UV island `island_idx` on `node`. One undo step.
+    pub fn transform_node_uv_island(
+        &mut self,
+        node: usize,
+        island_idx: usize,
+        delta: Vec2,
+        rot_rad: f32,
+        scale: f32,
+    ) -> Result<usize, String> {
+        let n = self
+            .graph
+            .nodes
+            .get(node)
+            .ok_or_else(|| format!("no node {node}"))?;
+        let prev_mesh_idx = n.mesh;
+        let mut mesh = self
+            .graph
+            .meshes
+            .get(prev_mesh_idx)
+            .ok_or_else(|| "node uses a missing mesh".to_owned())?
+            .clone();
+        let islands = uv_islands(&mesh);
+        let verts = islands
+            .get(island_idx)
+            .ok_or_else(|| format!("UV island {island_idx} out of range ({})", islands.len()))?;
+        transform_uv_island(&mut mesh, verts, delta, rot_rad, scale)?;
+        let count = verts.len();
+        let before = self.graph.edit_state();
+        let mi = self.push_plain_mesh(mesh);
+        self.carry_mesh_metadata(prev_mesh_idx, mi);
+        self.graph.nodes[node].mesh = mi;
+        self.smart_tex.tex_gen = self.smart_tex.tex_gen.wrapping_add(1);
+        self.commit_step(before);
+        Ok(count)
+    }
+
+    /// Starts an interactive UV-island drag on a fresh working mesh slot (no history until finish).
+    pub(crate) fn begin_uv_island_drag(
+        &mut self,
+        node: usize,
+        island_verts: Vec<usize>,
+    ) -> Option<(usize, Vec<Vec2>, Vec<usize>, EditState)> {
+        let prev = self.graph.nodes.get(node)?.mesh;
+        let mesh = self.graph.meshes.get(prev)?.clone();
+        let base_uvs = mesh.uvs.clone()?;
+        let before = self.graph.edit_state();
+        let slot = self.push_plain_mesh(mesh);
+        self.carry_mesh_metadata(prev, slot);
+        self.graph.nodes[node].mesh = slot;
+        Some((slot, base_uvs, island_verts, before))
+    }
+
+    /// Updates a live UV-island drag without allocating a new mesh slot.
+    pub(crate) fn update_uv_island_drag(
+        &mut self,
+        slot: usize,
+        base_uvs: &[Vec2],
+        island_verts: &[usize],
+        delta: Vec2,
+    ) {
+        if let Some(uvs) = self.graph.meshes.get_mut(slot).and_then(|m| m.uvs.as_mut()) {
+            for &v in island_verts {
+                if let (Some(dst), Some(&src)) = (uvs.get_mut(v), base_uvs.get(v)) {
+                    *dst = src + delta;
+                }
+            }
+            self.mark_geometry_dirty();
+        }
+    }
+
+    /// Finalizes a live UV-island drag: recomputes tangents and records one undo step.
+    pub(crate) fn finish_uv_island_drag(&mut self, slot: usize, before: EditState) {
+        if let Some(m) = self.graph.meshes.get_mut(slot) {
+            let _ = compute_tangents(m);
+        }
+        self.smart_tex.tex_gen = self.smart_tex.tex_gen.wrapping_add(1);
+        self.commit_step(before);
     }
 
     /// Bakes Tangent-Space Normal, AO and Curvature from `high_node` (or the remembered
@@ -204,7 +457,7 @@ impl Editor {
             .ok_or_else(|| "low-poly node uses a missing mesh".to_owned())?
             .clone();
 
-        let high_mesh = match high_node {
+        let (high_mesh, high_albedo) = match high_node {
             Some(hi) => {
                 let hi_n = self
                     .graph
@@ -216,12 +469,18 @@ impl Editor {
                     .meshes
                     .get(hi_n.mesh)
                     .ok_or_else(|| "high-poly node uses a missing mesh".to_owned())?;
-                if hi_n.transform == low_n.transform {
+                let col = self
+                    .graph
+                    .materials
+                    .get(hi_n.material as usize)
+                    .map(|m| m.albedo.to_array());
+                let m = if hi_n.transform == low_n.transform {
                     raw.clone()
                 } else {
                     let to_low = low_n.transform.matrix().inverse() * hi_n.transform.matrix();
                     transform_mesh(raw, to_low)
-                }
+                };
+                (m, col)
             }
             None => {
                 let src_idx = self
@@ -230,15 +489,32 @@ impl Editor {
                     .get(&low_n.mesh)
                     .copied()
                     .unwrap_or(low_n.mesh);
-                self.graph
+                let m = self
+                    .graph
                     .meshes
                     .get(src_idx)
                     .ok_or_else(|| "source high-poly mesh missing".to_owned())?
-                    .clone()
+                    .clone();
+                let col = self
+                    .graph
+                    .materials
+                    .get(low_n.material as usize)
+                    .map(|m| m.albedo.to_array());
+                (m, col)
             }
         };
 
-        let baked = bake_maps(ctx, &high_mesh, &low_mesh, cfg).map_err(|e| format!("{e:#}"))?;
+        let tri_colors = high_albedo.map(|c| vec![c; high_mesh.indices.len() / 3]);
+        let pipes = self.ensure_bake_pipes(ctx)?;
+        let baked = bake_maps_with(
+            ctx,
+            &pipes,
+            &high_mesh,
+            &low_mesh,
+            tri_colors.as_deref(),
+            cfg,
+        )
+        .map_err(|e| format!("{e:#}"))?;
         let stats = baked.stats;
 
         let before = self.graph.edit_state();
@@ -274,6 +550,7 @@ impl Editor {
         self.gamedev.baked_by_mesh.insert(low_n.mesh, baked.clone());
         self.gamedev.baked.insert((low_node, normal_slot), baked);
         self.gamedev.last_bake = Some(stats);
+        self.smart_tex.tex_gen = self.smart_tex.tex_gen.wrapping_add(1);
         self.textures_dirty = true;
         self.commit_step(before);
         Ok(stats)
@@ -354,6 +631,191 @@ impl Editor {
         Ok((bytes.len(), extras))
     }
 
+    /// Draws translucent cyan 3D baking cage wireframe (`p + n * cage_offset`) over `node`.
+    pub(super) fn draw_cage_overlay(
+        &self,
+        painter: &egui::Painter,
+        view: &View,
+        node: usize,
+        ppp: f32,
+    ) {
+        let Some(n) = self.graph.nodes.get(node) else {
+            return;
+        };
+        let Some(m) = self.graph.meshes.get(n.mesh) else {
+            return;
+        };
+        if m.positions.is_empty() || m.indices.len() < 3 {
+            return;
+        }
+        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for &p in &m.positions {
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        let diag = (hi - lo).length().max(1e-4);
+        let cage_off = if self.gamedev.cage_offset > 0.0 {
+            self.gamedev.cage_offset
+        } else {
+            diag * 0.035
+        };
+        let smooth_n;
+        let normals: &[Vec3] = match &m.normals {
+            Some(ns) if ns.len() == m.positions.len() => ns,
+            _ => {
+                smooth_n = compute_smooth_normals(&m.positions, &m.indices);
+                &smooth_n
+            }
+        };
+        let xf = n.transform.matrix();
+        let proj: Vec<Option<Pos2>> = m
+            .positions
+            .iter()
+            .zip(normals.iter())
+            .map(|(&p, &vn)| {
+                let cp = xf.transform_point3(p + vn.normalize_or(Vec3::Y) * cage_off);
+                view.project(cp).map(|s| Pos2::new(s.x / ppp, s.y / ppp))
+            })
+            .collect();
+        let stroke = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(64, 224, 238, 120));
+        let n_tris = m.indices.len() / 3;
+        let step = (n_tris / 5000).max(1);
+        for ti in (0..n_tris).step_by(step) {
+            let a = m.indices[ti * 3] as usize;
+            let b = m.indices[ti * 3 + 1] as usize;
+            let c = m.indices[ti * 3 + 2] as usize;
+            if let (Some(pa), Some(pb), Some(pc)) = (proj[a], proj[b], proj[c]) {
+                painter.line_segment([pa, pb], stroke);
+                painter.line_segment([pb, pc], stroke);
+                painter.line_segment([pc, pa], stroke);
+            }
+        }
+    }
+
+    /// Runs the 1-click end-to-end game asset pipeline: Decimate + LODs -> Auto-UV -> GPU Bake
+    /// -> Smart PBR -> Colliders -> optional `.glb` and Engine Texture Pack export.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_asset_pipeline(
+        &mut self,
+        ctx: &GpuContext,
+        node: usize,
+        profile: AssetProfile,
+        export_glb_path: Option<&Path>,
+        engine_pack_dir: Option<&Path>,
+        engine_target: EngineTarget,
+        aspect: f32,
+    ) -> Result<PipelineReport, String> {
+        let spec = profile.spec();
+        let dec_cfg = DecimateConfig {
+            target_tris: spec.target_tris,
+            preserve_boundaries: self.gamedev.preserve_boundaries,
+            sharp_angle_deg: self.gamedev.sharp_angle_deg,
+            ..Default::default()
+        };
+        let (dec_st, lod_nodes) = self.decimate_node(node, &dec_cfg, Some(spec.lods))?;
+        let uv_st = self.unwrap_node_uv(
+            node,
+            &UvConfig {
+                texture_size: spec.resolution,
+                margin_px: spec.margin_px,
+                angle_limit_deg: self.gamedev.angle_limit_deg,
+            },
+        )?;
+        let bake_cfg = BakeConfig {
+            width: spec.resolution,
+            height: spec.resolution,
+            ao_samples: spec.ao_samples,
+            margin_px: spec.margin_px,
+            supersample: self.gamedev.supersample.clamp(1, 2),
+            bake_height: self.gamedev.bake_height,
+            bake_thickness: self.gamedev.bake_thickness,
+            bake_bent_normal: self.gamedev.bake_bent_normal,
+            bake_position: self.gamedev.bake_position,
+            bake_color_id: self.gamedev.bake_color_id,
+            ..Default::default()
+        };
+        self.bake_node_maps(ctx, node, None, &bake_cfg)?;
+        if !self.smart_tex.stacks.contains_key(&node) {
+            self.apply_smart_material(
+                node,
+                spec.preset,
+                self.smart_tex.edge_wear,
+                self.smart_tex.dirt,
+                self.smart_tex.grunge,
+            )?;
+        }
+        self.bake_smart_textures_node(
+            ctx,
+            node,
+            &SmartTexConfig {
+                width: spec.resolution,
+                height: spec.resolution,
+                margin_px: spec.margin_px,
+            },
+            true,
+        )?;
+        let col_st = self.generate_node_colliders(
+            node,
+            &DecomposeConfig {
+                kind: spec.collider_kind,
+                max_hulls: spec.collider_hulls,
+                max_verts_per_hull: self.gamedev.collider_max_verts.clamp(8, 128) as usize,
+                ..Default::default()
+            },
+        )?;
+        let glb_bytes = match export_glb_path {
+            Some(p) => Some(self.export_game_asset(node, p, None, true, aspect)?.0),
+            None => None,
+        };
+        let pack_files = match engine_pack_dir {
+            Some(dir) => self
+                .export_engine_pack_node(node, engine_target, dir)?
+                .len(),
+            None => 0,
+        };
+        Ok(PipelineReport {
+            profile,
+            output_tris: dec_st.output_tris,
+            lod_count: lod_nodes.len(),
+            uv_islands: uv_st.islands,
+            resolution: spec.resolution,
+            hull_count: col_st.hull_count,
+            glb_bytes,
+            pack_files,
+        })
+    }
+
+    pub(super) fn flush_pending_pipeline(&mut self, ctx: &GpuContext) {
+        let Some((node, profile, aspect)) = self.gamedev.pending_pipeline.take() else {
+            return;
+        };
+        let glb = Path::new(&self.gamedev.export_path).to_path_buf();
+        let pack_dir = Path::new(&self.smart_tex.pack_dir).to_path_buf();
+        let target = self.smart_tex.engine_target;
+        self.gamedev.status = Some(
+            match self.run_asset_pipeline(
+                ctx,
+                node,
+                profile,
+                Some(&glb),
+                Some(&pack_dir),
+                target,
+                aspect,
+            ) {
+                Ok(r) => format!(
+                    "{}: {} tris, {} LODs, {} UV, {} hulls, {} pack PNGs",
+                    r.profile.label(),
+                    r.output_tris,
+                    r.lod_count,
+                    r.uv_islands,
+                    r.hull_count,
+                    r.pack_files
+                ),
+                Err(e) => format!("pipeline error: {e}"),
+            },
+        );
+    }
+
     /// Executes any UI-triggered pending GPU bake before syncing buffers to the tracer.
     pub(super) fn flush_pending_bake(&mut self, ctx: &GpuContext) {
         let Some(node) = self.gamedev.pending_bake.take() else {
@@ -363,11 +825,22 @@ impl Editor {
             width: self.gamedev.texture_size,
             height: self.gamedev.texture_size,
             cage_offset: (self.gamedev.cage_offset > 0.0).then_some(self.gamedev.cage_offset),
+            max_ray_dist: (self.gamedev.max_ray_dist > 0.0).then_some(self.gamedev.max_ray_dist),
             ao_samples: self.gamedev.ao_samples,
+            ao_radius: (self.gamedev.ao_radius > 0.0).then_some(self.gamedev.ao_radius),
+            curvature_strength: (self.gamedev.curvature_strength > 0.0)
+                .then_some(self.gamedev.curvature_strength),
+            supersample: self.gamedev.supersample.clamp(1, 2),
             margin_px: self.gamedev.margin_px,
+            bake_height: self.gamedev.bake_height,
+            bake_thickness: self.gamedev.bake_thickness,
+            bake_bent_normal: self.gamedev.bake_bent_normal,
+            bake_position: self.gamedev.bake_position,
+            bake_color_id: self.gamedev.bake_color_id,
             ..Default::default()
         };
-        self.gamedev.status = Some(match self.bake_node_maps(ctx, node, None, &cfg) {
+        let hi = self.gamedev.high_node;
+        self.gamedev.status = Some(match self.bake_node_maps(ctx, node, hi, &cfg) {
             Ok(st) => format!(
                 "baked {}x{} ({:.0} ms, {:.0}% UV)",
                 st.width,

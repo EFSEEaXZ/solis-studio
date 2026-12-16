@@ -94,6 +94,14 @@ fn symmetry_x_mirrors_the_stroke() {
         ..brush(BrushKind::ClayStrips, 0.05, 0.7)
     };
     s.stroke(flat, &[Vec3::new(0.25, 0.15, -0.1).normalize() * 0.3]);
+    // Stroke overlapping the x = 0 symmetry plane must remain symmetric without seam drift.
+    s.stroke(
+        b,
+        &[
+            Vec3::new(0.02, 0.0, 0.3).normalize() * 0.3,
+            Vec3::new(0.03, 0.08, 0.28).normalize() * 0.3,
+        ],
+    );
     let m = s.mesh("sym", 0);
     let err = mirror_error(&m, 0.01);
     assert!(err < 0.01 * 0.05, "mirror error {err}");
@@ -101,6 +109,14 @@ fn symmetry_x_mirrors_the_stroke() {
         m.positions.iter().any(|p| p.length() > 0.31),
         "stroke had no effect"
     );
+
+    // Zero strength ClayStrips must be a no-op.
+    let v_before = s.vol.clone();
+    s.stroke(
+        brush(BrushKind::ClayStrips, 0.06, 0.0),
+        &[Vec3::new(0.0, 0.3, 0.0)],
+    );
+    assert_eq!(s.vol, v_before, "zero strength brush modified volume");
 }
 
 #[test]

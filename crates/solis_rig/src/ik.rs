@@ -314,6 +314,13 @@ pub fn solve_fabrik(
         Some(pj) => extract_orthonormal_rot(world[pj]),
         None => Quat::IDENTITY,
     };
+    // Keep the root constraint cone anchored to the rest bone orientation in parent space
+    // rather than the current posed bone direction so repeated calls do not drift.
+    let root_rest_dir = (root_parent_rot
+        * skeleton.joints[params.chain[0]].rest_rotation
+        * skeleton.joints[params.chain[1]].rest_translation)
+        .try_normalize()
+        .unwrap_or(initial_dirs[0]);
     let tol = params.tolerance.max(1e-4);
     let max_iter = params.max_iterations.clamp(1, 128);
     let mut iters = 0usize;
@@ -321,8 +328,8 @@ pub fn solve_fabrik(
     if (params.target - origin).length() >= total_len - 1e-5 {
         let dir = (params.target - origin)
             .try_normalize()
-            .unwrap_or(initial_dirs[0]);
-        let mut ref_d = initial_dirs[0];
+            .unwrap_or(root_rest_dir);
+        let mut ref_d = root_rest_dir;
         let mut acc_rot = root_parent_rot;
         for i in 0..m - 1 {
             let c = params
@@ -352,7 +359,7 @@ pub fn solve_fabrik(
             }
             // Backward pass (root -> tip) with angular constraints.
             p[0] = origin;
-            let mut ref_d = initial_dirs[0];
+            let mut ref_d = root_rest_dir;
             let mut acc_rot = root_parent_rot;
             for i in 0..m - 1 {
                 let raw_d = (p[i + 1] - p[i]).try_normalize().unwrap_or(ref_d);

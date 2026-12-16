@@ -254,3 +254,53 @@ fn desk_lamp_parts_are_closed_meshes() {
     }
     assert!(scene.materials.iter().any(|m| m.is_emissive()));
 }
+
+#[test]
+fn extrude_and_lathe_profiles_are_watertight_with_accurate_volume() {
+    // Extruded unit square of height 0.5 -> volume 0.5
+    let sq = vec![[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+    let ext = Csg::extrude(sq, 0.5, 0.0);
+    let m = mesh_csg("ext_sq", &ext, 0.025, 0).unwrap();
+    assert!(is_watertight(&m.indices));
+    assert!(
+        (volume(&m) - 0.5).abs() < 0.02,
+        "extrude vol {}",
+        volume(&m)
+    );
+
+    // Revolved rectangle [0, 0.5] x [-0.5, 0.5] -> cylinder r=0.5, h=1.0 -> pi * 0.25
+    let rect = vec![[0.0, -0.5], [0.5, -0.5], [0.5, 0.5], [0.0, 0.5]];
+    let rev = Csg::lathe(rect, 0.0);
+    let m = mesh_csg("rev_cyl", &rev, 0.025, 0).unwrap();
+    let expected = std::f32::consts::PI * 0.25;
+    assert!(is_watertight(&m.indices));
+    assert!(
+        (volume(&m) - expected).abs() < 0.025,
+        "lathe vol {} vs {expected}",
+        volume(&m)
+    );
+
+    // Every built-in preset must mesh cleanly and stay watertight.
+    for name in solis_model::LATHE_PRESETS {
+        let prof = solis_model::lathe_preset(name, 0.4).unwrap();
+        let csg = Csg::lathe(prof, 0.004);
+        let mesh = mesh_csg(name, &csg, 0.015, 0).unwrap();
+        assert!(is_watertight(&mesh.indices), "lathe {name} not watertight");
+        assert!(volume(&mesh) > 0.0, "lathe {name} zero volume");
+    }
+    for name in solis_model::EXTRUDE_PRESETS {
+        let prof = solis_model::extrude_preset(name, 0.4).unwrap();
+        let csg = Csg::extrude(prof, 0.08, 0.004);
+        let mesh = mesh_csg(name, &csg, 0.015, 0).unwrap();
+        assert!(
+            is_watertight(&mesh.indices),
+            "extrude {name} not watertight"
+        );
+        assert!(volume(&mesh) > 0.0, "extrude {name} zero volume");
+    }
+
+    // pop_modifier & tree_rows
+    let mod_tree = ext.mirrored(0).shell(0.02);
+    assert_eq!(mod_tree.tree_rows().len(), 3);
+    assert!(mod_tree.pop_modifier().is_some());
+}

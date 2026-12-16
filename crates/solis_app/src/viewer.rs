@@ -7,7 +7,7 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use solis_core::glam::Vec2;
 use solis_core::scene::Scene;
-use solis_gpu::{Denoiser, Display, PathTracer};
+use solis_gpu::{Denoiser, Display, PathTracer, ViewMode};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
@@ -108,6 +108,7 @@ struct State {
     press: Option<Vec2>,
     travel: f32,
     panning: bool,
+    painting_mask: bool,
     mods: ModifiersState,
     /// `--pick`: viewport pixel to ray-pick on the first frame.
     pending_pick: Option<Vec2>,
@@ -159,6 +160,9 @@ impl State {
             env_strength: opts.env_strength,
             denoise: opts.denoise,
             dn_iterations: denoiser.iterations(),
+            view_mode: ViewMode::PathTraced,
+            wireframe: false,
+            tab: inspector::WorkspaceTab::Scene,
         };
         let stats = Stats {
             triangles: tracer.stats().triangles,
@@ -201,6 +205,7 @@ impl State {
             press: None,
             travel: 0.0,
             panning: false,
+            painting_mask: false,
             mods: ModifiersState::empty(),
             pending_pick: opts.pick.map(Vec2::from),
             live,
@@ -250,7 +255,11 @@ impl State {
     }
 
     fn camera_changed(&mut self) {
-        self.tracer.set_camera(&self.orbit.camera());
+        let cam = self.orbit.camera();
+        self.editor.graph.camera = cam;
+        self.tracer.set_camera(&cam);
+        self.tracer
+            .set_ortho(self.orbit.ortho.then(|| self.orbit.ortho_half_height()));
     }
 
     /// Pushes changed inspector settings to the tracer / denoiser / display.
@@ -270,6 +279,9 @@ impl State {
         if s.dn_iterations != a.dn_iterations {
             self.denoiser
                 .set_iterations(ctx, &self.tracer, s.dn_iterations)?;
+        }
+        if s.view_mode != a.view_mode || s.wireframe != a.wireframe {
+            self.tracer.set_view_mode(s.view_mode, s.wireframe);
         }
         let rebind = s.denoise != a.denoise;
         self.applied = self.settings.clone();
@@ -314,8 +326,11 @@ impl State {
         self.create.aspect = view.width / view.height.max(1.0);
         let (settings, stats) = (&mut self.settings, &self.stats);
         let (editor, create, files) = (&mut self.editor, &mut self.create, &mut self.files);
+        let ortho = self.orbit.ortho;
         let (out, (actions, file_action)) = self.ui.run(&self.gpu.window, |ctx| {
-            let a = inspector::panel(ctx, panel, settings, stats, editor, create);
+            let a = inspector::panel(ctx, panel, settings, stats, editor, create, ortho);
+            crate::uv_viewer::draw_window(ctx, editor);
+            crate::timeline::draw_window(ctx, editor);
             editor.draw_overlay(ctx, &view);
             (a, files.draw(ctx))
         });
@@ -332,6 +347,15 @@ impl State {
         }
         if actions.reset_camera {
             self.orbit = self.home;
+            self.camera_changed();
+        }
+        if actions.toggle_ortho {
+            self.orbit.ortho = !self.orbit.ortho;
+            self.camera_changed();
+        }
+        if let Some(av) = actions.axis_view {
+            self.focus = None;
+            self.orbit.set_axis_view(av);
             self.camera_changed();
         }
         if let Some(name) = actions.demo {

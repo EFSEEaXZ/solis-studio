@@ -72,6 +72,7 @@ pub struct PathTracer {
     camera: Camera,
     samples: u32,
     seed: u32,
+    ortho_half_h: Option<f32>,
     needs_clear: bool,
     pub(crate) stats: SceneStats,
 }
@@ -204,6 +205,7 @@ impl PathTracer {
             camera: scene.camera,
             samples: 0,
             seed: 0,
+            ortho_half_h: None,
             needs_clear: true,
             stats,
         })
@@ -273,6 +275,44 @@ impl PathTracer {
     pub fn set_camera(&mut self, cam: &Camera) {
         self.camera = *cam;
         self.params.set_camera(cam);
+        if let Some(hh) = self.ortho_half_h {
+            self.params.tan_half_fov = hh;
+        }
+        self.reset();
+    }
+
+    /// Switches viewport shading mode and GPU barycentric wireframe overlay.
+    pub fn set_view_mode(&mut self, mode: crate::gpu_types::ViewMode, wireframe: bool) {
+        let ortho = self.params.view_flags & crate::gpu_types::VIEW_FLAG_ORTHO;
+        let wire = if wireframe {
+            crate::gpu_types::VIEW_FLAG_WIREFRAME
+        } else {
+            0
+        };
+        let next = (mode.gpu_id() & 0xff) | wire | ortho;
+        if self.params.view_flags != next {
+            self.params.view_flags = next;
+            self.reset();
+        }
+    }
+
+    /// Enables orthographic projection with `Some(half_height_m)`, or perspective with `None`.
+    pub fn set_ortho(&mut self, half_height: Option<f32>) {
+        let hh = half_height.map(|v| v.max(1e-4));
+        if self.ortho_half_h == hh {
+            return;
+        }
+        self.ortho_half_h = hh;
+        match hh {
+            Some(v) => {
+                self.params.view_flags |= crate::gpu_types::VIEW_FLAG_ORTHO;
+                self.params.tan_half_fov = v;
+            }
+            None => {
+                self.params.view_flags &= !crate::gpu_types::VIEW_FLAG_ORTHO;
+                self.params.set_camera(&self.camera);
+            }
+        }
         self.reset();
     }
 
@@ -326,6 +366,9 @@ impl PathTracer {
         self.params.width = width.max(1);
         self.params.height = height.max(1);
         self.params.set_camera(&self.camera);
+        if let Some(hh) = self.ortho_half_h {
+            self.params.tan_half_fov = hh;
+        }
         self.accum = create_accum(&ctx.device, self.params.width, self.params.height);
         self.gbuf = create_gbuf(&ctx.device, self.params.width, self.params.height);
         self.rebind(ctx)?;

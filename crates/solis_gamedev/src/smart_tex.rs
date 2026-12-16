@@ -1,17 +1,112 @@
 //! GPU Smart Material PBR texture generator (`smart_tex.wgsl` + `dilate.wgsl`).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{anyhow, Context, Result};
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use solis_core::scene::{Material, MaterialKind, Mesh, Texture};
 use solis_gpu::GpuContext;
 use wgpu::util::DeviceExt;
 
-use crate::bake::{BakedMaps, DILATE_SHADER};
+use crate::bake::BakedMaps;
+use crate::bake_cache::GpuBakePipelines;
 use crate::bake_raster::{rasterize_low_poly, DilateParams};
 use crate::smart_mat::{GpuMaterialLayer, GpuSmartParams, MaterialStack, MAX_SMART_LAYERS};
+
+/// Single-channel R8 UV paint mask for a Smart Material layer (painted interactively in 3D).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaintMask {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+impl PaintMask {
+    pub fn new_filled(size: u32, value: u8) -> Self {
+        let s = size.clamp(32, 2048);
+        Self {
+            width: s,
+            height: s,
+            data: vec![value; (s as usize) * (s as usize)],
+        }
+    }
+
+    pub fn fill(&mut self, value: u8) {
+        self.data.fill(value);
+    }
+
+    /// Stamps a soft circular brush dab centered at UV `center` with UV-space `radius`,
+    /// `strength` in `0..=1`, and target mask `value` (`1.0` reveal, `0.0` erase).
+    pub fn stamp_uv(&mut self, center: Vec2, radius: f32, strength: f32, value: f32) {
+        let r = radius.clamp(1e-4, 0.5);
+        let s = strength.clamp(0.0, 1.0);
+        if s <= 1e-4 {
+            return;
+        }
+        let target = value.clamp(0.0, 1.0);
+        let w = self.width as i32;
+        let (wf, hf) = (self.width as f32, self.height as f32);
+        let min_x = ((center.x - r) * wf).floor().max(0.0) as i32;
+        let max_x = ((center.x + r) * wf).ceil().min(wf - 1.0) as i32;
+        let min_y = ((center.y - r) * hf).floor().max(0.0) as i32;
+        let max_y = ((center.y + r) * hf).ceil().min(hf - 1.0) as i32;
+        let inv_r = 1.0 / r;
+        for py in min_y..=max_y {
+            let v = (py as f32 + 0.5) / hf;
+            let dy = (v - center.y) * inv_r;
+            let dy2 = dy * dy;
+            if dy2 >= 1.0 {
+                continue;
+            }
+            for px in min_x..=max_x {
+                let u = (px as f32 + 0.5) / wf;
+                let dx = (u - center.x) * inv_r;
+                let d2 = dx * dx + dy2;
+                if d2 >= 1.0 {
+                    continue;
+                }
+                // Smooth cubic falloff from center to brush edge.
+                let fall = 1.0 - d2;
+                let alpha = (fall * fall * s).clamp(0.0, 1.0);
+                let idx = (py * w + px) as usize;
+                let cur = f32::from(self.data[idx]) / 255.0;
+                let next = cur + (target - cur) * alpha;
+                self.data[idx] = (next.clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        }
+    }
+
+    /// Resamples this mask into `dst_w x dst_h` bytes (bilinear) for GPU upload.
+    fn resample_bytes(&self, dst_w: u32, dst_h: u32, out: &mut Vec<u8>) {
+        if self.width == dst_w && self.height == dst_h {
+            out.extend_from_slice(&self.data);
+            return;
+        }
+        let (sw, sh) = (self.width as f32, self.height as f32);
+        let (iw, ih) = (self.width as usize, self.height as usize);
+        for y in 0..dst_h {
+            let fy = ((y as f32 + 0.5) / dst_h as f32 * sh - 0.5).clamp(0.0, sh - 1.0);
+            let y0 = fy.floor() as usize;
+            let y1 = (y0 + 1).min(ih - 1);
+            let ty = fy - y0 as f32;
+            for x in 0..dst_w {
+                let fx = ((x as f32 + 0.5) / dst_w as f32 * sw - 0.5).clamp(0.0, sw - 1.0);
+                let x0 = fx.floor() as usize;
+                let x1 = (x0 + 1).min(iw - 1);
+                let tx = fx - x0 as f32;
+                let c00 = f32::from(self.data[y0 * iw + x0]);
+                let c10 = f32::from(self.data[y0 * iw + x1]);
+                let c01 = f32::from(self.data[y1 * iw + x0]);
+                let c11 = f32::from(self.data[y1 * iw + x1]);
+                let top = c00 + (c10 - c00) * tx;
+                let bot = c01 + (c11 - c01) * tx;
+                out.push((top + (bot - top) * ty).round().clamp(0.0, 255.0) as u8);
+            }
+        }
+    }
+}
 
 pub const SMART_TEX_SHADER: &str = include_str!("shaders/smart_tex.wgsl");
 
@@ -327,12 +422,15 @@ fn synthesize_low_poly_maps(
     (norm_w, ao_w, curv_w)
 }
 
-/// Generates a complete glTF 2.0 PBR texture set on the GPU from `stack` and optional `baked` maps.
-pub fn bake_smart_textures(
+/// Generates a complete glTF 2.0 PBR texture set on the GPU using precompiled `pipes`
+/// and optional per-layer 3D painted UV masks.
+pub fn bake_smart_textures_with(
     ctx: &GpuContext,
+    pipes: &GpuBakePipelines,
     low: &Mesh,
     baked: Option<&BakedMaps>,
     stack: &MaterialStack,
+    paint_masks: Option<&BTreeMap<usize, PaintMask>>,
     cfg: &SmartTexConfig,
 ) -> Result<SmartPbrMaps> {
     let t0 = Instant::now();
@@ -356,6 +454,32 @@ pub fn bake_smart_textures(
         gpu_layers.push(crate::smart_mat::MaterialLayer::default().to_gpu());
     }
 
+    // Pack any painted layer masks sequentially into a byte buffer (4 bytes per u32).
+    let mut paint_bytes: Vec<u8> = Vec::new();
+    let mut plane_count = 0u32;
+    if let Some(masks) = paint_masks {
+        for (li, gl) in gpu_layers.iter_mut().enumerate() {
+            if let Some(mask) = masks.get(&li) {
+                gl.slope_dir[3] = (plane_count + 1) as f32;
+                mask.resample_bytes(width, height, &mut paint_bytes);
+                plane_count += 1;
+            }
+        }
+    }
+    let paint_words: Vec<u32> = if paint_bytes.is_empty() {
+        vec![0u32]
+    } else {
+        while !paint_bytes.len().is_multiple_of(4) {
+            paint_bytes.push(255);
+        }
+        paint_bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_le_bytes(*c))
+            .collect()
+    };
+
     let (bmin, inv_ext) = mesh_bounds_isotropic(low);
     let params = GpuSmartParams {
         width,
@@ -367,7 +491,7 @@ pub fn bake_smart_textures(
         micro_normal_strength: stack.micro_normal_strength.clamp(0.0, 4.0),
         ao_cavity_darken: stack.ao_cavity_darken.clamp(0.0, 1.0),
         grad_eps: (1.0 / width.max(height) as f32).clamp(2e-4, 4e-3),
-        has_baked: 1,
+        has_baked: u32::from(baked.is_some()),
     };
 
     let (in_norm_w, in_ao_w, in_curv_w) = match baked {
@@ -380,36 +504,6 @@ pub fn bake_smart_textures(
     };
 
     let dev = &ctx.device;
-    let smart_pipe = ctx.validated("smart_tex pipeline", || {
-        let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("smart_tex.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(SMART_TEX_SHADER.into()),
-        });
-        dev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("solis_smart_tex"),
-            layout: None,
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        })
-    })?;
-
-    let dilate_pipe = ctx.validated("dilate pipeline", || {
-        let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("dilate.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(DILATE_SHADER.into()),
-        });
-        dev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("solis_smart_dilate"),
-            layout: None,
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        })
-    })?;
-
     let params_buf = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("smart_params"),
         contents: bytemuck::bytes_of(&params),
@@ -421,6 +515,7 @@ pub fn bake_smart_textures(
     let in_norm_buf = storage_ro(dev, "smart_in_norm", bytemuck::cast_slice(&in_norm_w));
     let in_ao_buf = storage_ro(dev, "smart_in_ao", bytemuck::cast_slice(&in_ao_w));
     let in_curv_buf = storage_ro(dev, "smart_in_curv", bytemuck::cast_slice(&in_curv_w));
+    let paint_buf = storage_ro(dev, "smart_paint_masks", bytemuck::cast_slice(&paint_words));
 
     let map_bytes = (n_texels * 4) as u64;
     let out_base = storage_rw(dev, "smart_out_base", map_bytes);
@@ -431,7 +526,7 @@ pub fn bake_smart_textures(
 
     let smart_bg = dev.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("smart_tex_bg"),
-        layout: &smart_pipe.get_bind_group_layout(0),
+        layout: &pipes.smart_tex.get_bind_group_layout(0),
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
@@ -477,6 +572,10 @@ pub fn bake_smart_textures(
                 binding: 10,
                 resource: out_ao.as_entire_binding(),
             },
+            wgpu::BindGroupEntry {
+                binding: 11,
+                resource: paint_buf.as_entire_binding(),
+            },
         ],
     });
 
@@ -485,13 +584,13 @@ pub fn bake_smart_textures(
     let mut enc = dev.create_command_encoder(&Default::default());
     {
         let mut pass = enc.begin_compute_pass(&Default::default());
-        pass.set_pipeline(&smart_pipe);
+        pass.set_pipeline(&pipes.smart_tex);
         pass.set_bind_group(0, &smart_bg, &[]);
         pass.dispatch_workgroups(gx, gy, 1);
     }
 
     let passes = (cfg.margin_px + 2).div_ceil(2) * 2;
-    let dilate_layout = dilate_pipe.get_bind_group_layout(0);
+    let dilate_layout = pipes.dilate.get_bind_group_layout(0);
     let dp_normal = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("smart_dilate_normal"),
         contents: bytemuck::bytes_of(&DilateParams {
@@ -556,12 +655,18 @@ pub fn bake_smart_textures(
             ],
         });
         for _ in 0..(passes / 2) {
-            let mut pass = enc.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&dilate_pipe);
-            pass.set_bind_group(0, &bg_ab, &[]);
-            pass.dispatch_workgroups(gx, gy, 1);
-            pass.set_bind_group(0, &bg_ba, &[]);
-            pass.dispatch_workgroups(gx, gy, 1);
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&pipes.dilate);
+                pass.set_bind_group(0, &bg_ab, &[]);
+                pass.dispatch_workgroups(gx, gy, 1);
+            }
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&pipes.dilate);
+                pass.set_bind_group(0, &bg_ba, &[]);
+                pass.dispatch_workgroups(gx, gy, 1);
+            }
         }
     }
 
@@ -611,4 +716,16 @@ pub fn bake_smart_textures(
             elapsed_ms: t0.elapsed().as_secs_f64() * 1e3,
         },
     })
+}
+
+/// Generates a complete glTF 2.0 PBR texture set on the GPU from `stack` and optional `baked` maps.
+pub fn bake_smart_textures(
+    ctx: &GpuContext,
+    low: &Mesh,
+    baked: Option<&BakedMaps>,
+    stack: &MaterialStack,
+    cfg: &SmartTexConfig,
+) -> Result<SmartPbrMaps> {
+    let pipes = GpuBakePipelines::new(ctx)?;
+    bake_smart_textures_with(ctx, &pipes, low, baked, stack, None, cfg)
 }

@@ -126,14 +126,19 @@ fn p2g(@builtin(global_invocation_id) gid: vec3<u32>,
     let c = mat3x3<f32>(p.c0.xyz, p.c1.xyz, p.c2.xyz);
     let affine = c - (dt * 4.0 / (dx * dx)) * tau_mat(p);
     let s = stencil(x);
+    let dims_i = vec3<i32>(P.dims.xyz);
     for (var a = 0; a < 3; a++) {
         for (var b = 0; b < 3; b++) {
             for (var k = 0; k < 3; k++) {
                 let off = vec3<i32>(a, b, k);
+                let cell = s.base + off;
+                if any(cell < vec3<i32>(0)) || any(cell >= dims_i) {
+                    continue;
+                }
                 let w = weight_axis(s, a).x * weight_axis(s, b).y * weight_axis(s, k).z;
                 let dpos = (vec3<f32>(off) - s.fx) * dx;
                 let mom = w * (p.v.xyz + affine * dpos);
-                let ci = cell_index(s.base + off) * 4u;
+                let ci = cell_index(cell) * 4u;
                 atomicAdd(&grid[ci], fixed(mom.x, P.scale.y));
                 atomicAdd(&grid[ci + 1u], fixed(mom.y, P.scale.y));
                 atomicAdd(&grid[ci + 2u], fixed(mom.z, P.scale.y));

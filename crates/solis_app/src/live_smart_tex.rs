@@ -5,17 +5,18 @@ use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
-use solis_gamedev::{MaterialStack, SmartPreset, SmartTexConfig};
+use solis_gamedev::{EngineTarget, MaterialStack, SmartPreset, SmartTexConfig};
 use solis_gpu::GpuContext;
 
 use crate::editor::Editor;
 use crate::live::node_arg;
 
-pub const SMART_TEX_TOOLS: [&str; 4] = [
+pub const SMART_TEX_TOOLS: [&str; 5] = [
     "apply_smart_material",
     "set_material_layers",
     "bake_smart_textures",
     "export_textured_glb",
+    "export_texture_pack",
 ];
 
 fn opt_u32(args: &Value, key: &str, lo: u32, hi: u32) -> Result<Option<u32>> {
@@ -169,12 +170,35 @@ fn export_textured_glb(ed: &Editor, args: &Value) -> Result<Value> {
     }))
 }
 
+fn export_texture_pack(ed: &Editor, args: &Value) -> Result<Value> {
+    let node = node_arg(ed, args, "node")?;
+    let dir = args
+        .get("dir")
+        .and_then(Value::as_str)
+        .context("missing 'dir' output directory")?;
+    let eng_str = args
+        .get("engine")
+        .and_then(Value::as_str)
+        .unwrap_or("godot");
+    let target = EngineTarget::parse(eng_str)
+        .with_context(|| format!("unknown engine '{eng_str}' (godot|unity|unreal)"))?;
+    let files = ed
+        .export_engine_pack_node(node, target, Path::new(dir))
+        .map_err(|e| anyhow!(e))?;
+    Ok(json!({
+        "node": ed.graph.nodes[node].name,
+        "engine": target.name(),
+        "files": files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+    }))
+}
+
 /// CPU-side smart texture tools; `bake_smart_textures` returns `None` for GPU dispatch in `viewer_live`.
 pub fn smart_tex_tool(ed: &mut Editor, tool: &str, args: &Value) -> Option<Result<Value>> {
     Some(match tool {
         "apply_smart_material" => apply_smart_material(ed, args),
         "set_material_layers" => set_material_layers(ed, args),
         "export_textured_glb" => export_textured_glb(ed, args),
+        "export_texture_pack" => export_texture_pack(ed, args),
         _ => return None,
     })
 }
@@ -233,6 +257,16 @@ pub fn smart_tex_schemas(node: &Value) -> Vec<Value> {
                 "node": node,
                 "path": {"type": "string"},
                 "save_maps_dir": {"type": "string"}
+            }),
+        ),
+        tool(
+            "export_texture_pack",
+            "Export channel-packed PBR textures for Godot/glTF (ORM+Normal_GL), Unity URP (MaskMap+Normal_GL) or Unreal Engine (ORM+Normal_DX).",
+            &["node", "dir"],
+            json!({
+                "node": node,
+                "dir": {"type": "string"},
+                "engine": {"type": "string", "enum": ["godot", "unity", "unreal"], "default": "godot"}
             }),
         ),
     ]

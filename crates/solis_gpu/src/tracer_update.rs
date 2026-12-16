@@ -39,6 +39,7 @@ impl PathTracer {
         self.scene_bufs[2] = storage(d, "materials", bytemuck::cast_slice(&g.materials));
         self.scene_bufs[3] = storage(d, "lights", bytemuck::cast_slice(&g.lights));
         self.scene_bufs[4] = storage(d, "tri_attrs", bytemuck::cast_slice(&g.attrs));
+        self.params.env = scene.environment.to_array();
         self.params.light_count = g.light_count;
         self.params.light_total_area = g.light_area;
         self.params.env_prob = env_prob(self.env_layout.sampleable, g.light_count);

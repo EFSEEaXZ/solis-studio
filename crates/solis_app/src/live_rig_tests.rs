@@ -191,3 +191,104 @@ fn live_rig_pipeline_undo_redo_and_glb_export() {
     .unwrap();
     assert!(ed.rig_asset(0).is_none());
 }
+
+#[test]
+fn rig_2_0_live_tools_roundtrip_with_undo() {
+    let mut ed = rig_editor().unwrap();
+    editor_tool(
+        &mut ed,
+        "auto_rig",
+        &json!({"node": "Golem", "preset": "humanoid"}),
+        Vec3::ZERO,
+    )
+    .unwrap()
+    .unwrap();
+
+    // 1. Custom bone add + symmetrize + remove
+    let add = editor_tool(
+        &mut ed,
+        "edit_bone",
+        &json!({"node": "Golem", "action": "add", "parent": "Chest", "name": "Wing.L", "position": [0.42, 1.32, -0.12]}),
+        Vec3::ZERO,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(add["joints"], 22);
+    let sym = editor_tool(
+        &mut ed,
+        "edit_bone",
+        &json!({"node": "Golem", "action": "symmetrize"}),
+        Vec3::ZERO,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(sym["added"], 1);
+    assert_eq!(sym["joints"], 23);
+
+    // 2. Skin + 3D Weight Paint at the actual local UpperArm.L rest joint position
+    editor_tool(&mut ed, "skin_mesh", &json!({"node": "Golem"}), Vec3::ZERO)
+        .unwrap()
+        .unwrap();
+    let arm_pos = {
+        let a = ed.rig_asset(0).unwrap();
+        let j = a.skeleton.find_joint("UpperArm.L").unwrap();
+        a.skeleton.world_rest_positions()[j].to_array()
+    };
+    let wp = editor_tool(
+        &mut ed,
+        "paint_skin_weights",
+        &json!({"node": "Golem", "joint": "UpperArm.L", "center": arm_pos, "radius": 0.22, "strength": 0.6, "mode": "add", "sym_x": true}),
+        Vec3::ZERO,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(wp["affected_verts"].as_u64().unwrap() > 5);
+
+    // 3. Live IK pose + Cubic key_pose + delete_keyframe + mirror clip + crossfade blend
+    let posed = editor_tool(
+        &mut ed,
+        "pose_joint",
+        &json!({"node": "Golem", "joint": "Hand.L", "delta_pos": [0.0, 0.25, 0.15], "use_ik": true}),
+        Vec3::ZERO,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(posed["use_ik"], true);
+
+    let keyed = editor_tool(
+        &mut ed,
+        "key_pose",
+        &json!({"node": "Golem", "interpolation": "cubic"}),
+        Vec3::ZERO,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(keyed["keyed_joints"].as_u64().unwrap() >= 2);
+
+    let mir_clip = editor_tool(
+        &mut ed,
+        "mirror_pose_or_clip",
+        &json!({"node": "Golem", "mode": "clip", "clip": "Wave"}),
+        Vec3::ZERO,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(mir_clip["name"], "Wave_Mirrored");
+
+    let blend = editor_tool(
+        &mut ed,
+        "blend_clips",
+        &json!({"node": "Golem", "from": "Idle", "to": "Walk", "name": "IdleToWalk", "duration": 0.4}),
+        Vec3::ZERO,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(blend["name"], "IdleToWalk");
+
+    // Undo removes the blended clip cleanly.
+    let clips_after = ed.rig_asset(0).unwrap().clips.len();
+    assert!(ed.undo());
+    assert_eq!(ed.rig_asset(0).unwrap().clips.len(), clips_after - 1);
+    assert!(ed.redo());
+    assert_eq!(ed.rig_asset(0).unwrap().clips.len(), clips_after);
+}

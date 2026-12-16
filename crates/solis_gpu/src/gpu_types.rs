@@ -38,6 +38,101 @@ impl SamplerKind {
     }
 }
 
+/// Viewport shading mode (`params.view_flags & 0xff` in WGSL).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ViewMode {
+    #[default]
+    PathTraced,
+    Clay,
+    Normals,
+    UvChecker,
+    BaseColor,
+    Roughness,
+    Metallic,
+    Ao,
+    NormalMap,
+}
+
+impl ViewMode {
+    pub const ALL: [Self; 9] = [
+        Self::PathTraced,
+        Self::Clay,
+        Self::Normals,
+        Self::UvChecker,
+        Self::BaseColor,
+        Self::Roughness,
+        Self::Metallic,
+        Self::Ao,
+        Self::NormalMap,
+    ];
+
+    pub fn gpu_id(self) -> u32 {
+        match self {
+            Self::PathTraced => 0,
+            Self::Clay => 1,
+            Self::Normals => 2,
+            Self::UvChecker => 3,
+            Self::BaseColor => 4,
+            Self::Roughness => 5,
+            Self::Metallic => 6,
+            Self::Ao => 7,
+            Self::NormalMap => 8,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PathTraced => "Path Traced",
+            Self::Clay => "Clay",
+            Self::Normals => "Normals",
+            Self::UvChecker => "UV Checker",
+            Self::BaseColor => "Base Color",
+            Self::Roughness => "Roughness",
+            Self::Metallic => "Metallic",
+            Self::Ao => "AO",
+            Self::NormalMap => "Normal Map",
+        }
+    }
+
+    pub fn short(self) -> &'static str {
+        match self {
+            Self::PathTraced => "PT",
+            Self::Clay => "Clay",
+            Self::Normals => "Norm",
+            Self::UvChecker => "UV",
+            Self::BaseColor => "Col",
+            Self::Roughness => "Rgh",
+            Self::Metallic => "Met",
+            Self::Ao => "AO",
+            Self::NormalMap => "NMap",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s
+            .trim()
+            .to_ascii_lowercase()
+            .replace([' ', '-'], "_")
+            .as_str()
+        {
+            "pathtraced" | "path_traced" | "pt" | "rendered" => Some(Self::PathTraced),
+            "clay" | "solid" | "matcap" => Some(Self::Clay),
+            "normals" | "normal" => Some(Self::Normals),
+            "uv" | "uv_checker" | "uvchecker" => Some(Self::UvChecker),
+            "base_color" | "basecolor" | "albedo" | "color" => Some(Self::BaseColor),
+            "roughness" | "rough" => Some(Self::Roughness),
+            "metallic" | "metal" => Some(Self::Metallic),
+            "ao" | "occlusion" => Some(Self::Ao),
+            "normal_map" | "normalmap" => Some(Self::NormalMap),
+            _ => None,
+        }
+    }
+}
+
+/// Bit flags packed into `GpuParams::view_flags` alongside `ViewMode::gpu_id()`.
+pub const VIEW_FLAG_WIREFRAME: u32 = 1 << 8;
+pub const VIEW_FLAG_ORTHO: u32 = 1 << 9;
+
 /// Uniform block. vec3 + scalar pairs fill one 16-byte slot each.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -59,7 +154,8 @@ pub struct GpuParams {
     pub sampler_kind: u32,
     pub seed: u32,
     pub tex_count: u32,
-    pub pad: u32,
+    /// Low 8 bits = `ViewMode::gpu_id()`, bit 8 = wireframe overlay, bit 9 = orthographic camera.
+    pub view_flags: u32,
     /// HDRI size in pixels (0 = constant `env` colour).
     pub env_w: u32,
     pub env_h: u32,

@@ -29,7 +29,7 @@ fn fluid_props_round_trip_v4() {
     };
     p.graph.nodes[1].physics = fluid.clone();
     let json = to_json(&p, &file).unwrap();
-    assert!(json.contains("\"version\": 5"));
+    assert!(json.contains(&format!("\"version\": {VERSION}")));
     assert!(json.contains("\"nozzle\"") && json.contains("\"viscous\""));
     let back = from_json(&json, &file).unwrap();
     assert_eq!(back.graph.nodes[1].physics, fluid);
@@ -47,7 +47,7 @@ fn version_3_files_still_load() {
         !json.contains("\"fluid\""),
         "default fluid must not be written"
     );
-    let v3 = json.replacen("\"version\": 5", "\"version\": 3", 1);
+    let v3 = json.replacen(&format!("\"version\": {VERSION}"), "\"version\": 3", 1);
     let back = from_json(&v3, &file).unwrap();
     assert_eq!(back.graph.nodes, p.graph.nodes);
     for n in &back.graph.nodes {

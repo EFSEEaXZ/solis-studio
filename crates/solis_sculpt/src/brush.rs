@@ -16,7 +16,7 @@
 use glam::{IVec3, Vec3};
 
 use crate::redistance::redistance;
-use crate::volume::{BrickKey, BrickSnapshot, Volume, BAND};
+use crate::volume::{Block, BrickKey, BrickSnapshot, Volume, BAND};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BrushKind {
@@ -203,6 +203,116 @@ impl Dab {
     }
 }
 
+struct DabFrame {
+    dab: Dab,
+    brush: Brush,
+    n: Vec3,
+    t1: Vec3,
+    t2: Vec3,
+    r: f32,
+    s: f32,
+    h: f32,
+    sign: f32,
+}
+
+impl DabFrame {
+    fn new(dab: Dab, brush: Brush, v: f32) -> Self {
+        let (r, s, h, _) = dab_reach(&brush, &dab, v);
+        let n = dab.normal.try_normalize().unwrap_or(Vec3::Y);
+        let t1 = (dab.tangent - n * dab.tangent.dot(n))
+            .try_normalize()
+            .unwrap_or_else(|| n.any_orthonormal_pair().0);
+        let t2 = n.cross(t1);
+        Self {
+            dab,
+            brush,
+            n,
+            t1,
+            t2,
+            r,
+            s,
+            h,
+            sign: brush.sign(),
+        }
+    }
+
+    fn eval(&self, old: &Block, min: IVec3, v: f32, l: IVec3, p: Vec3) -> Option<(f32, f32)> {
+        let i = old.index(l);
+        let d = old.data[i];
+        let rel = p - self.dab.center;
+        let t = rel.length() / self.r;
+        let pd = rel.dot(self.n);
+        let depth = (1.0 - pd.abs() / self.r).max(0.0);
+        let (u, w) = (rel.dot(self.t1) / self.r, rel.dot(self.t2) / self.r);
+        let ts = (u.powi(4) + w.powi(4)).sqrt().sqrt();
+        let influenced = match self.brush.kind {
+            BrushKind::ClayStrips => ts < 1.0 && depth > 0.0,
+            BrushKind::Flatten => t < 1.0 && depth > 0.0,
+            _ => t < 1.0,
+        };
+        if !influenced {
+            return None;
+        }
+        let fall = |x: f32| self.brush.falloff.weight(x);
+        let tri = |q: Vec3| old.trilinear(q / v - min.as_vec3());
+        let new = match self.brush.kind {
+            BrushKind::Draw | BrushKind::Carve => tri(p - self.n * (self.h * fall(t) * self.sign)),
+            BrushKind::Inflate => d - self.sign * self.h * fall(t),
+            BrushKind::Grab => tri(p - self.dab.delta * fall(t)),
+            BrushKind::Smooth => {
+                let weight = fall(t) * self.s;
+                let avg = [IVec3::X, IVec3::Y, IVec3::Z]
+                    .iter()
+                    .map(|e| old.at(l + *e) + old.at(l - *e))
+                    .sum::<f32>()
+                    / 6.0;
+                d + (avg - d) * weight
+            }
+            BrushKind::Flatten => {
+                let target = if self.sign > 0.0 {
+                    pd
+                } else {
+                    d + (d - pd) * 0.5
+                };
+                d + (target - d) * (0.5 * self.s * fall(t) * depth)
+            }
+            BrushKind::ClayStrips => {
+                let target = if self.sign > 0.0 {
+                    d.min(pd - 2.0 * self.h)
+                } else {
+                    d.max(pd + 2.0 * self.h)
+                };
+                d + (target - d) * (self.s * fall(ts) * depth)
+            }
+            BrushKind::Crease => {
+                // Pinch perpendicular to the stroke direction (t1) towards the stroke line.
+                let across = self.t2 * rel.dot(self.t2);
+                let q = p + across * (0.3 * self.s * fall(t));
+                tri(q) + self.sign * self.h * Falloff::Sharp.weight(t * 2.0)
+            }
+        };
+        let blend_w = if self.brush.kind == BrushKind::ClayStrips {
+            fall(ts) * depth
+        } else {
+            fall(t)
+        };
+        Some((new, blend_w.max(1e-4)))
+    }
+}
+
+fn dab_reach(brush: &Brush, dab: &Dab, v: f32) -> (f32, f32, f32, f32) {
+    let r = brush.radius.max(v * 1.5);
+    let s = brush.strength.clamp(0.0, 1.0);
+    let h = 0.12 * r * s;
+    let footprint = if brush.kind == BrushKind::ClayStrips {
+        1.42 * r
+    } else {
+        r
+    };
+    let reach = footprint + dab.delta.length() + 2.0 * h + 2.0 * v;
+    (r, s, h, reach)
+}
+
 /// Applies one dab; saves modified bricks into `undo` and returns their keys.
 pub fn apply_dab(
     vol: &mut Volume,
@@ -211,16 +321,10 @@ pub fn apply_dab(
     undo: Option<&mut BrickSnapshot>,
 ) -> Vec<BrickKey> {
     let (v, clamp) = (vol.voxel(), vol.clamp_dist());
-    let r = brush.radius.max(v * 1.5);
-    let s = brush.strength.clamp(0.0, 1.0);
-    let h = 0.12 * r * s;
-    let n = dab.normal.try_normalize().unwrap_or(Vec3::Y);
-    let footprint = if brush.kind == BrushKind::ClayStrips {
-        1.42 * r
-    } else {
-        r
-    };
-    let reach = footprint + dab.delta.length() + 2.0 * h + 2.0 * v;
+    let (_, s, _, reach) = dab_reach(brush, dab, v);
+    if s <= 0.0 {
+        return Vec::new();
+    }
     let margin = BAND as i32 + 3;
     let lo = ((dab.center - Vec3::splat(reach)) / v).floor().as_ivec3();
     let hi = ((dab.center + Vec3::splat(reach)) / v).ceil().as_ivec3();
@@ -229,71 +333,85 @@ pub fn apply_dab(
     let old = vol.gather(min, size);
     let mut blk = old.clone();
     let mut keep = vec![true; old.data.len()];
-    let t1 = (dab.tangent - n * dab.tangent.dot(n))
-        .try_normalize()
-        .unwrap_or_else(|| n.any_orthonormal_pair().0);
-    // Only |v| enters the footprint, so the handedness flip of a mirror does not matter.
-    let t2 = n.cross(t1);
-    let sign = brush.sign();
-    let fall = |t: f32| brush.falloff.weight(t);
-    let tri = |q: Vec3| old.trilinear(q / v - min.as_vec3());
+    let frame = DabFrame::new(*dab, *brush, v);
     for z in lo.z..=hi.z {
         for y in lo.y..=hi.y {
             for x in lo.x..=hi.x {
                 let g = IVec3::new(x, y, z);
                 let l = g - min;
-                let i = old.index(l);
                 let p = g.as_vec3() * v;
-                let d = old.data[i];
-                let rel = p - dab.center;
-                let t = rel.length() / r;
-                let pd = rel.dot(n);
-                let depth = (1.0 - pd.abs() / r).max(0.0);
-                let (u, w) = (rel.dot(t1) / r, rel.dot(t2) / r);
-                let ts = (u.powi(4) + w.powi(4)).sqrt().sqrt();
-                // Same test for a dab and its mirror image, so symmetric strokes stay exact.
-                let influenced = match brush.kind {
-                    BrushKind::ClayStrips => ts < 1.0 && depth > 0.0,
-                    BrushKind::Flatten => t < 1.0 && depth > 0.0,
-                    _ => t < 1.0,
-                };
-                if !influenced {
-                    continue;
+                if let Some((new, _)) = frame.eval(&old, min, v, l, p) {
+                    let i = old.index(l);
+                    keep[i] = false;
+                    blk.data[i] = new.clamp(-clamp, clamp);
                 }
-                let new = match brush.kind {
-                    BrushKind::Draw | BrushKind::Carve => tri(p - n * (h * fall(t) * sign)),
-                    BrushKind::Inflate => d - sign * h * fall(t),
-                    BrushKind::Grab => tri(p - dab.delta * fall(t)),
-                    BrushKind::Smooth => {
-                        let w = fall(t) * s;
-                        let avg = [IVec3::X, IVec3::Y, IVec3::Z]
-                            .iter()
-                            .map(|e| old.at(l + *e) + old.at(l - *e))
-                            .sum::<f32>()
-                            / 6.0;
-                        d + (avg - d) * w
+            }
+        }
+    }
+    redistance(&mut blk, v, clamp, Some(&keep));
+    vol.scatter(&blk, min + 1, size - 2, undo)
+}
+
+/// Applies `dab` and all enabled symmetry mirrors. When mirror footprints overlap a
+/// symmetry plane, evaluates all mirrors from a single snapshot and combines them
+/// symmetrically so strokes crossing `x = 0` stay exact and never double-bump the seam.
+pub fn apply_mirrored_dab(
+    vol: &mut Volume,
+    brush: &Brush,
+    dab: &Dab,
+    mut undo: Option<&mut BrickSnapshot>,
+) -> Vec<BrickKey> {
+    let (v, clamp) = (vol.voxel(), vol.clamp_dist());
+    let (_, s, _, reach) = dab_reach(brush, dab, v);
+    if s <= 0.0 {
+        return Vec::new();
+    }
+    let mirrors = brush.mirrors();
+    let overlaps_seam =
+        mirrors.len() > 1 && (0..3).any(|a| brush.symmetry[a] && dab.center[a].abs() < reach + v);
+    if !overlaps_seam {
+        let mut changed = Vec::new();
+        for m in mirrors {
+            changed.extend(apply_dab(vol, brush, &dab.mirrored(m), undo.as_deref_mut()));
+        }
+        return changed;
+    }
+
+    let frames: Vec<DabFrame> = mirrors
+        .into_iter()
+        .map(|m| DabFrame::new(dab.mirrored(m), *brush, v))
+        .collect();
+    let mut lo = IVec3::MAX;
+    let mut hi = IVec3::MIN;
+    for f in &frames {
+        lo = lo.min(((f.dab.center - Vec3::splat(reach)) / v).floor().as_ivec3());
+        hi = hi.max(((f.dab.center + Vec3::splat(reach)) / v).ceil().as_ivec3());
+    }
+    let margin = BAND as i32 + 3;
+    let min = lo - margin;
+    let size = hi - lo + 1 + 2 * margin;
+    let old = vol.gather(min, size);
+    let mut blk = old.clone();
+    let mut keep = vec![true; old.data.len()];
+    for z in lo.z..=hi.z {
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                let g = IVec3::new(x, y, z);
+                let l = g - min;
+                let p = g.as_vec3() * v;
+                let mut sum_w = 0.0f32;
+                let mut sum_wn = 0.0f32;
+                for f in &frames {
+                    if let Some((new, w)) = f.eval(&old, min, v, l, p) {
+                        sum_w += w;
+                        sum_wn += w * new;
                     }
-                    BrushKind::Flatten => {
-                        let target = if sign > 0.0 { pd } else { d + (d - pd) * 0.5 };
-                        d + (target - d) * (0.5 * s * fall(t) * depth)
-                    }
-                    BrushKind::ClayStrips => {
-                        let target = if sign > 0.0 {
-                            d.min(pd - 2.0 * h)
-                        } else {
-                            d.max(pd + 2.0 * h)
-                        };
-                        d + (target - d) * (s.max(0.2) * fall(ts) * depth)
-                    }
-                    BrushKind::Crease => {
-                        let lateral = rel - n * pd;
-                        let q = p + lateral * (0.3 * s * fall(t));
-                        tri(q) + sign * h * crate::brush::Falloff::Sharp.weight(t * 2.0)
-                    }
-                };
-                let new = new.clamp(-clamp, clamp);
-                keep[i] = false;
-                blk.data[i] = new;
+                }
+                if sum_w > 0.0 {
+                    let i = old.index(l);
+                    keep[i] = false;
+                    blk.data[i] = (sum_wn / sum_w).clamp(-clamp, clamp);
+                }
             }
         }
     }

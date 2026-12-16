@@ -6,17 +6,19 @@ use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
-use solis_gamedev::{BakeConfig, DecimateConfig, UvConfig};
+use solis_gamedev::{BakeConfig, DecimateConfig, EngineTarget, UvConfig};
 use solis_gpu::GpuContext;
 
+use crate::editor::gamedev::AssetProfile;
 use crate::editor::Editor;
 use crate::live::node_arg;
 
-pub const GAMEDEV_TOOLS: [&str; 4] = [
+pub const GAMEDEV_TOOLS: [&str; 5] = [
     "decimate_mesh",
     "unwrap_uv",
     "bake_maps",
     "export_game_asset",
+    "run_asset_pipeline",
 ];
 
 fn opt_u32(args: &Value, key: &str, lo: u32, hi: u32) -> Result<Option<u32>> {
@@ -152,7 +154,7 @@ pub fn bake_maps_tool(ed: &mut Editor, ctx: &GpuContext, args: &Value) -> Result
         None
     };
     let res = opt_u32(args, "resolution", 32, 4096)?.unwrap_or(1024);
-    let cfg = BakeConfig {
+    let mut cfg = BakeConfig {
         width: opt_u32(args, "width", 32, 4096)?.unwrap_or(res),
         height: opt_u32(args, "height", 32, 4096)?.unwrap_or(res),
         cage_offset: opt_f32(args, "cage_offset")?.filter(|&x| x > 0.0),
@@ -164,7 +166,22 @@ pub fn bake_maps_tool(ed: &mut Editor, ctx: &GpuContext, args: &Value) -> Result
         supersample: opt_u32(args, "supersample", 1, 2)?.unwrap_or(2),
         margin_px: opt_u32(args, "margin_px", 1, 64)?.unwrap_or(4),
         seed: opt_u32(args, "seed", 0, u32::MAX)?.unwrap_or(0),
+        ..Default::default()
     };
+    if let Some(arr) = args.get("maps").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(m) = item.as_str() {
+                match m.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+                    "height" | "displacement" => cfg.bake_height = true,
+                    "thickness" | "sss" => cfg.bake_thickness = true,
+                    "bent_normal" | "bentnormal" => cfg.bake_bent_normal = true,
+                    "position" | "pos" => cfg.bake_position = true,
+                    "color_id" | "material_id" | "id" => cfg.bake_color_id = true,
+                    _ => {}
+                }
+            }
+        }
+    }
     let stats = ed
         .bake_node_maps(ctx, low, high, &cfg)
         .map_err(|e| anyhow!(e))?;
@@ -194,6 +211,42 @@ pub fn bake_maps_tool(ed: &mut Editor, ctx: &GpuContext, args: &Value) -> Result
         "elapsed_ms": stats.elapsed_ms,
         "saved_dir": saved_dir,
         "undo_steps": ed.history.undo_len(),
+    }))
+}
+
+/// 1-click end-to-end game asset pipeline (GPU tool dispatched from `viewer_live`).
+pub fn run_asset_pipeline_tool(ed: &mut Editor, ctx: &GpuContext, args: &Value) -> Result<Value> {
+    let node = node_arg(ed, args, "node")?;
+    let p_str = args
+        .get("profile")
+        .and_then(Value::as_str)
+        .unwrap_or("prop");
+    let profile = AssetProfile::parse(p_str)
+        .with_context(|| format!("unknown profile '{p_str}' (prop|hero|environment|mobile)"))?;
+    let export_glb = args
+        .get("export_glb")
+        .and_then(Value::as_str)
+        .map(Path::new);
+    let pack_dir = args.get("pack_dir").and_then(Value::as_str).map(Path::new);
+    let target = args
+        .get("engine")
+        .and_then(Value::as_str)
+        .and_then(EngineTarget::parse)
+        .unwrap_or(EngineTarget::GltfGodot);
+    let aspect = opt_f32(args, "aspect")?.unwrap_or(16.0 / 9.0).max(0.1);
+    let r = ed
+        .run_asset_pipeline(ctx, node, profile, export_glb, pack_dir, target, aspect)
+        .map_err(|e| anyhow!(e))?;
+    Ok(json!({
+        "node": ed.graph.nodes[node].name,
+        "profile": r.profile.name(),
+        "output_tris": r.output_tris,
+        "lod_count": r.lod_count,
+        "uv_islands": r.uv_islands,
+        "resolution": r.resolution,
+        "hull_count": r.hull_count,
+        "glb_bytes": r.glb_bytes,
+        "pack_files": r.pack_files,
     }))
 }
 
@@ -283,7 +336,20 @@ pub fn gamedev_schemas(node: &Value) -> Vec<Value> {
                 "curvature_strength": {"type": "number"},
                 "supersample": {"type": "integer", "default": 2},
                 "margin_px": {"type": "integer", "default": 4},
-                "save_dir": {"type": "string", "description": "Optional directory to also write normal.png, ao.png, curvature.png and baked_sheet.png"}
+                "maps": {"type": "array", "items": {"type": "string", "enum": ["height", "thickness", "bent_normal", "position", "color_id"]}, "description": "Optional extra maps to bake in the same pass"},
+                "save_dir": {"type": "string", "description": "Optional directory to also write baked PNGs and baked_sheet.png"}
+            }),
+        ),
+        tool(
+            "run_asset_pipeline",
+            "1-click asset pipeline (prop|hero|environment|mobile): Decimate + LODs + Auto-UV + GPU Bake + Smart PBR + Colliders + optional .glb and Engine Texture Pack export.",
+            &["node"],
+            json!({
+                "node": node,
+                "profile": {"type": "string", "enum": ["prop", "hero", "environment", "mobile"], "default": "prop"},
+                "export_glb": {"type": "string"},
+                "pack_dir": {"type": "string"},
+                "engine": {"type": "string", "enum": ["godot", "unity", "unreal"], "default": "godot"}
             }),
         ),
         tool(

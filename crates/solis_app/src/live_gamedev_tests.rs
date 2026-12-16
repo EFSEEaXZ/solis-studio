@@ -53,6 +53,8 @@ fn mcp_live_lists_all_gamedev_tools() {
         "unwrap_uv",
         "bake_maps",
         "export_game_asset",
+        "run_asset_pipeline",
+        "export_texture_pack",
     ] {
         assert!(
             names.contains(&expected),
@@ -223,4 +225,37 @@ fn mcp_validation_and_lineage_after_undo() {
     .unwrap();
     let low_slot = ed.graph.nodes[0].mesh;
     assert_eq!(ed.gamedev.high_source.get(&low_slot), Some(&new_hi_idx));
+}
+
+#[test]
+fn one_click_asset_pipeline_runs_end_to_end() {
+    let Ok(ctx) = GpuContext::headless() else {
+        return;
+    };
+    let mut ed = test_editor();
+    let tmp = std::env::temp_dir().join("solis_test_1click");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let glb = tmp.join("mobile_part.glb");
+    let pack = tmp.join("ue_pack");
+    let rep = crate::live_gamedev::run_asset_pipeline_tool(
+        &mut ed,
+        &ctx,
+        &json!({
+            "node": "Part",
+            "profile": "mobile",
+            "export_glb": glb.to_string_lossy(),
+            "pack_dir": pack.to_string_lossy(),
+            "engine": "unreal",
+        }),
+    )
+    .unwrap();
+    assert_eq!(rep["profile"], "mobile");
+    assert!(rep["output_tris"].as_u64().unwrap() <= 850);
+    assert_eq!(rep["lod_count"], 2);
+    assert!(rep["uv_islands"].as_u64().unwrap() >= 1);
+    assert!(rep["hull_count"].as_u64().unwrap() >= 1);
+    assert!(rep["pack_files"].as_u64().unwrap() >= 4);
+    assert!(glb.exists());
+    assert!(pack.join("Part_Normal_DX.png").exists());
+    let _ = std::fs::remove_dir_all(&tmp);
 }

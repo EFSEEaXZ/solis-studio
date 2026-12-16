@@ -15,8 +15,9 @@ use solis_core::glam::Vec3;
 use solis_core::scene::MaterialKind;
 use solis_model::{Blend, Csg, Primitive};
 
-use crate::editor::model::{blend_from, default_shape, BoolOp};
+use crate::editor::model::{blend_from, default_shape, BoolOp, CsgMod};
 use crate::editor::Editor;
+use crate::editor_ops::OriginMode;
 
 pub const DEFAULT_PORT: u16 = 7878;
 
@@ -188,9 +189,7 @@ fn set_transform(ed: &mut Editor, args: &Value) -> Result<Value> {
     Ok(node_json(ed, i))
 }
 
-fn set_material(ed: &mut Editor, args: &Value) -> Result<Value> {
-    let i = node_arg(ed, args, "node")?;
-    let before = ed.graph.edit_state();
+fn apply_material_args(ed: &mut Editor, i: usize, args: &Value) -> Result<()> {
     let mi = ed.graph.nodes[i].material as usize;
     let m = ed
         .graph
@@ -227,6 +226,13 @@ fn set_material(ed: &mut Editor, args: &Value) -> Result<Value> {
         let base = color.unwrap_or(Vec3::ONE).max(Vec3::ZERO);
         m.emission = base * strength.unwrap_or(1.0).max(0.0);
     }
+    Ok(())
+}
+
+fn set_material(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let i = node_arg(ed, args, "node")?;
+    let before = ed.graph.edit_state();
+    apply_material_args(ed, i, args)?;
     ed.commit_step(before);
     Ok(node_json(ed, i))
 }
@@ -252,9 +258,10 @@ fn add_primitive(ed: &mut Editor, args: &Value, at: Vec3) -> Result<Value> {
         ed.graph.nodes[i].name = name.to_owned();
     }
     if let Some(m) = args.get("material").filter(|m| m.is_object()) {
-        let mut margs = m.clone();
-        margs["node"] = json!(i);
-        set_material(ed, &margs)?;
+        // Apply on the same undo step as creation so one Ctrl+Z removes the whole object.
+        let before = ed.graph.edit_state();
+        apply_material_args(ed, i, m)?;
+        ed.commit(before);
     }
     Ok(node_json(ed, i))
 }
@@ -279,17 +286,235 @@ fn csg_op(ed: &mut Editor, args: &Value) -> Result<Value> {
     Ok(node_json(ed, target))
 }
 
+fn delete_node(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let i = node_arg(ed, args, "node")?;
+    let name = ed.graph.nodes[i].name.clone();
+    ed.selected = Some(i);
+    let deleted = ed.delete_selected();
+    Ok(json!({"deleted": deleted, "name": name, "nodes": ed.graph.nodes.len()}))
+}
+
+fn duplicate_node(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let i = node_arg(ed, args, "node")?;
+    ed.selected = Some(i);
+    let copy = ed
+        .duplicate_selected()
+        .context("failed to duplicate node")?;
+    if let Some(p) = vec3(args, "position")? {
+        ed.graph.nodes[copy].transform.position = p;
+    }
+    if let Some(name) = args.get("name").and_then(Value::as_str) {
+        ed.graph.nodes[copy].name = name.to_owned();
+    }
+    Ok(node_json(ed, copy))
+}
+
+fn apply_material_preset(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let i = node_arg(ed, args, "node")?;
+    let name = args
+        .get("preset")
+        .and_then(Value::as_str)
+        .context("missing 'preset'")?;
+    let preset = crate::presets::MATERIAL_PRESETS
+        .iter()
+        .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
+        .with_context(|| format!("unknown material preset '{name}'"))?;
+    ed.selected = Some(i);
+    ed.apply_material_preset(preset);
+    Ok(node_json(ed, i))
+}
+
+fn apply_light_preset(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let name = args
+        .get("preset")
+        .and_then(Value::as_str)
+        .context("missing 'preset'")?;
+    let preset = crate::editor::lights::LIGHT_PRESETS
+        .iter()
+        .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
+        .with_context(|| format!("unknown light preset '{name}'"))?;
+    let count = ed.apply_light_preset(preset);
+    Ok(json!({
+        "preset": preset.name,
+        "lights": count,
+        "env_strength": preset.env_strength,
+        "env_rotation_deg": preset.env_rotation_deg,
+        "background": preset.background,
+    }))
+}
+
+fn csg_modifier(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let i = node_arg(ed, args, "node")?;
+    let kind = args
+        .get("modifier")
+        .and_then(Value::as_str)
+        .context("missing 'modifier' (mirror, array, radial, round, shell, pop)")?;
+    let axis = match args.get("axis") {
+        Some(Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
+            "x" => 0,
+            "y" => 1,
+            "z" => 2,
+            other => bail!("unknown axis '{other}' (use x, y, z)"),
+        },
+        Some(v) => v.as_u64().unwrap_or(0).min(2) as usize,
+        None => 0,
+    };
+    let count = args.get("count").and_then(Value::as_u64).unwrap_or(4) as u32;
+    let m = match kind.trim().to_ascii_lowercase().as_str() {
+        "mirror" => CsgMod::Mirror { axis },
+        "array" => {
+            let off = vec3(args, "offset")?.unwrap_or(Vec3::new(0.15, 0.0, 0.0));
+            CsgMod::Array {
+                count,
+                offset: off.to_array(),
+            }
+        }
+        "radial" => CsgMod::Radial { count, axis },
+        "round" | "bevel" => CsgMod::Round {
+            radius: num(args, "radius").unwrap_or(0.01),
+        },
+        "shell" | "hollow" => CsgMod::Shell {
+            thickness: num(args, "thickness").unwrap_or(0.01),
+        },
+        "pop" => CsgMod::Pop,
+        other => bail!("unknown modifier '{other}'"),
+    };
+    ed.apply_csg_modifier(i, m).map_err(anyhow::Error::msg)?;
+    let mut out = node_json(ed, i);
+    out["csg_tree"] = json!(ed.node_csg(i).map(|c| c.tree_rows()));
+    Ok(out)
+}
+
+fn add_profile(ed: &mut Editor, args: &Value, at: Vec3) -> Result<Value> {
+    let mode = args
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("lathe")
+        .trim()
+        .to_ascii_lowercase();
+    let size = num(args, "size").unwrap_or(0.25).max(1e-3);
+    let bevel = num(args, "bevel").unwrap_or(0.003).max(0.0);
+    let pos = vec3(args, "position")?.unwrap_or(at);
+    let profile: Vec<[f32; 2]> = if let Some(arr) = args.get("profile").and_then(Value::as_array) {
+        let mut pts = Vec::with_capacity(arr.len());
+        for p in arr {
+            let pair: Vec<f32> = p
+                .as_array()
+                .context("each profile point must be [x, y]")?
+                .iter()
+                .filter_map(Value::as_f64)
+                .map(|x| x as f32)
+                .collect();
+            let xy: [f32; 2] = pair
+                .try_into()
+                .map_err(|_| anyhow!("each profile point must have 2 coordinates"))?;
+            pts.push(xy);
+        }
+        pts
+    } else if mode == "extrude" {
+        let preset = args
+            .get("preset")
+            .and_then(Value::as_str)
+            .unwrap_or("HexNut");
+        solis_model::extrude_preset(preset, size)
+            .with_context(|| format!("unknown extrude preset '{preset}'"))?
+    } else {
+        let preset = args.get("preset").and_then(Value::as_str).unwrap_or("Vase");
+        solis_model::lathe_preset(preset, size)
+            .with_context(|| format!("unknown lathe preset '{preset}'"))?
+    };
+    let label = args
+        .get("name")
+        .and_then(Value::as_str)
+        .or_else(|| args.get("preset").and_then(Value::as_str))
+        .unwrap_or(if mode == "extrude" {
+            "Extrude"
+        } else {
+            "Lathe"
+        });
+    let i = match mode.as_str() {
+        "extrude" => {
+            let height = num(args, "height").unwrap_or(size * 0.25).max(1e-3);
+            ed.add_extrude(label, profile, height, bevel, pos)
+                .map_err(anyhow::Error::msg)?
+        }
+        "lathe" | "revolve" => ed
+            .add_lathe(label, profile, bevel, pos)
+            .map_err(anyhow::Error::msg)?,
+        other => bail!("mode must be 'lathe' or 'extrude', got '{other}'"),
+    };
+    if let Some(name) = args.get("name").and_then(Value::as_str) {
+        ed.graph.nodes[i].name = name.to_owned();
+    }
+    if let Some(m) = args.get("material").filter(|m| m.is_object()) {
+        let before = ed.graph.edit_state();
+        apply_material_args(ed, i, m)?;
+        ed.commit(before);
+    }
+    Ok(node_json(ed, i))
+}
+
+fn join_nodes(ed: &mut Editor, args: &Value) -> Result<Value> {
+    if let Some(arr) = args.get("nodes").and_then(Value::as_array) {
+        let mut resolved = Vec::new();
+        for item in arr {
+            let dummy = json!({"n": item});
+            resolved.push(node_arg(ed, &dummy, "n")?);
+        }
+        if resolved.len() < 2 {
+            bail!("'nodes' must contain at least 2 nodes");
+        }
+        ed.multi_selected.clear();
+        for &i in &resolved {
+            ed.multi_selected.insert(i);
+        }
+        ed.selected = Some(resolved[0]);
+    }
+    let idx = ed.join_selected().map_err(anyhow::Error::msg)?;
+    Ok(node_json(ed, idx))
+}
+
+fn separate_loose(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let i = node_arg(ed, args, "node")?;
+    let created = ed.separate_loose_parts(i).map_err(anyhow::Error::msg)?;
+    Ok(json!({
+        "node": node_json(ed, i),
+        "created": created.iter().map(|&k| node_json(ed, k)).collect::<Vec<_>>(),
+    }))
+}
+
+fn set_origin(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let i = node_arg(ed, args, "node")?;
+    let m = args
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("geometry");
+    let mode = OriginMode::parse(m)
+        .with_context(|| format!("mode must be geometry, bottom or world, got '{m}'"))?;
+    let pos = ed.set_origin(i, mode).map_err(anyhow::Error::msg)?;
+    Ok(json!({"node": node_json(ed, i), "position": pos.to_array()}))
+}
+
 /// Editor tools; `None` when `tool` needs the viewer (GPU / camera). `at` is where new
 /// objects appear when no position is given.
 pub fn editor_tool(ed: &mut Editor, tool: &str, args: &Value, at: Vec3) -> Option<Result<Value>> {
     Some(match tool {
         "get_scene" => Ok(scene_json(ed)),
         "add_primitive" => add_primitive(ed, args, at),
+        "add_profile" => add_profile(ed, args, at),
         "csg_op" => csg_op(ed, args),
+        "csg_modifier" => csg_modifier(ed, args),
         "set_transform" => set_transform(ed, args),
         "set_material" => set_material(ed, args),
+        "delete_node" => delete_node(ed, args),
+        "duplicate_node" => duplicate_node(ed, args),
+        "join_nodes" => join_nodes(ed, args),
+        "separate_loose" => separate_loose(ed, args),
+        "set_origin" => set_origin(ed, args),
+        "apply_material_preset" => apply_material_preset(ed, args),
+        "apply_light_preset" => apply_light_preset(ed, args),
         "select" => node_arg(ed, args, "node").map(|i| {
-            ed.selected = Some(i);
+            ed.select_node(i, false);
             node_json(ed, i)
         }),
         "undo" => Ok(json!({"undone": ed.undo()})),
@@ -314,6 +539,7 @@ pub fn editor_tool(ed: &mut Editor, tool: &str, args: &Value, at: Vec3) -> Optio
                 .or_else(|| crate::live_morph::morph_tool(ed, tool, args))
                 .or_else(|| crate::live_prefab::prefab_tool(ed, tool, args))
                 .or_else(|| crate::live_world::world_tool(ed, tool, args))
+                .or_else(|| crate::live_poly::poly_tool(ed, tool, args, at))
         }
     })
 }

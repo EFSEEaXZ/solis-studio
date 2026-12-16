@@ -136,9 +136,13 @@ fn solis_v5_keeps_the_sculpt_volume_and_glb_exports() {
             denoise: false,
             denoise_iterations: 4,
         },
+        extras: Default::default(),
     };
     let text = to_json(&p, &file).unwrap();
-    assert!(text.contains("\"version\": 5") && text.contains("\"sculpt\""));
+    assert!(
+        text.contains(&format!("\"version\": {}", crate::project::VERSION))
+            && text.contains("\"sculpt\"")
+    );
     let back = from_json(&text, &file).unwrap();
     let slot = ed.graph.nodes[0].mesh;
     let (a, b) = (&p.mesh_sculpt[slot], &back.mesh_sculpt[slot]);

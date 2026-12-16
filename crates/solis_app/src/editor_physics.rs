@@ -110,7 +110,16 @@ impl Editor {
             src.physics.density.max(1e-3) * total
         };
         let (pos, rot) = (src.transform.position, src.transform.rotation());
+        let old_len = self.graph.nodes.len();
         self.graph.nodes.remove(node);
+        let map: Vec<Option<usize>> = (0..old_len)
+            .map(|i| match i.cmp(&node) {
+                std::cmp::Ordering::Less => Some(i),
+                std::cmp::Ordering::Equal => None,
+                std::cmp::Ordering::Greater => Some(i - 1),
+            })
+            .collect();
+        self.remap_nodes(&map);
         let mut out = Vec::with_capacity(shards.len());
         for (i, sh) in shards.iter().enumerate() {
             let p = pos + rot * sh.centroid;

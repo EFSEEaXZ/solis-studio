@@ -38,6 +38,43 @@ pub fn project(cam: &Camera, width: f32, height: f32, p: Vec3) -> Option<Vec2> {
     ))
 }
 
+/// Orthographic camera ray matching `trace.wgsl` when `ortho_half_h > 0`.
+pub fn camera_ray_ortho(
+    cam: &Camera,
+    width: f32,
+    height: f32,
+    ortho_half_h: f32,
+    px: f32,
+    py: f32,
+) -> (Vec3, Vec3) {
+    let (r, u, f) = cam.basis();
+    let aspect = width / height.max(1.0);
+    let sx = px / width.max(1.0) * 2.0 - 1.0;
+    let sy = 1.0 - py / height.max(1.0) * 2.0;
+    let ro = cam.position + r * (sx * ortho_half_h * aspect) + u * (sy * ortho_half_h);
+    (ro, f)
+}
+
+/// Orthographic projection of `p` to physical viewport pixels.
+pub fn project_ortho(
+    cam: &Camera,
+    width: f32,
+    height: f32,
+    ortho_half_h: f32,
+    p: Vec3,
+) -> Option<Vec2> {
+    let (r, u, _) = cam.basis();
+    let d = p - cam.position;
+    let hh = ortho_half_h.max(1e-5);
+    let aspect = width / height.max(1.0);
+    let sx = d.dot(r) / (hh * aspect);
+    let sy = d.dot(u) / hh;
+    Some(Vec2::new(
+        (sx + 1.0) * 0.5 * width,
+        (1.0 - sy) * 0.5 * height,
+    ))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PickHit {
     pub node: usize,

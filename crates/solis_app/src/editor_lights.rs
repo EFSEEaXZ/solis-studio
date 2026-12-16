@@ -155,21 +155,17 @@ impl Editor {
     pub fn apply_light_preset(&mut self, preset: &LightPreset) -> usize {
         let before = self.graph.edit_state();
         let (centre, radius) = self.subject_bounds();
-        let sel = self.selected;
-        let mut kept = 0usize;
-        let mut new_sel = None;
         let old = std::mem::take(&mut self.graph.nodes);
-        for (i, n) in old.into_iter().enumerate() {
+        let mut map = Vec::with_capacity(old.len());
+        for n in old {
             if is_light(&n.name) {
+                map.push(None);
                 continue;
             }
-            if sel == Some(i) {
-                new_sel = Some(kept);
-            }
-            kept += 1;
+            map.push(Some(self.graph.nodes.len()));
             self.graph.nodes.push(n);
         }
-        self.selected = new_sel;
+        self.remap_nodes(&map);
         let mesh = self.quad_mesh();
         let cam = self.graph.camera;
         let front = Vec3::new(cam.position.x - centre.x, 0.0, cam.position.z - centre.z)

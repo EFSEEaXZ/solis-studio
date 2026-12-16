@@ -56,6 +56,20 @@ struct Range {
 @group(0) @binding(5) var<storage, read> levels: array<u32>;
 @group(0) @binding(6) var<uniform> range: Range;
 
+fn ortho_tangent(t_base: vec3<f32>, n: vec3<f32>, fallback: vec4<f32>) -> vec4<f32> {
+    let p = t_base - n * dot(n, t_base);
+    let len2 = dot(p, p);
+    if len2 > 1e-12 {
+        return vec4<f32>(p * inverseSqrt(len2), fallback.w);
+    }
+    let f = fallback.xyz - n * dot(n, fallback.xyz);
+    let flen2 = dot(f, f);
+    if flen2 > 1e-12 {
+        return vec4<f32>(f * inverseSqrt(flen2), fallback.w);
+    }
+    return fallback;
+}
+
 @compute @workgroup_size(64)
 fn write_tris(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
@@ -66,12 +80,33 @@ fn write_tris(@builtin(global_invocation_id) gid: vec3<u32>) {
     let a = verts[m.a];
     let b = verts[m.b];
     let c = verts[m.c];
+    let e1 = b.p.xyz - a.p.xyz;
+    let e2 = c.p.xyz - a.p.xyz;
     tris[m.slot].v0 = a.p.xyz;
-    tris[m.slot].e1 = vec4<f32>(b.p.xyz - a.p.xyz, 0.0);
-    tris[m.slot].e2 = vec4<f32>(c.p.xyz - a.p.xyz, 0.0);
+    tris[m.slot].e1 = vec4<f32>(e1, 0.0);
+    tris[m.slot].e2 = vec4<f32>(e2, 0.0);
     attrs[m.slot].n0 = vec4<f32>(a.n.xyz, 0.0);
     attrs[m.slot].n1 = vec4<f32>(b.n.xyz, 0.0);
     attrs[m.slot].n2 = vec4<f32>(c.n.xyz, 0.0);
+
+    // Recompute deformed tangents from edge + UV derivatives when valid so normal maps deform.
+    let at = attrs[m.slot];
+    if dot(at.t0.xyz, at.t0.xyz) > 1e-12 {
+        let uv0 = at.uv01.xy;
+        let duv1 = at.uv01.zw - uv0;
+        let duv2 = at.uv2.xy - uv0;
+        let det = duv1.x * duv2.y - duv1.y * duv2.x;
+        if abs(det) > 1e-12 {
+            let t_face = (e1 * duv2.y - e2 * duv1.y) / det;
+            attrs[m.slot].t0 = ortho_tangent(t_face, a.n.xyz, at.t0);
+            attrs[m.slot].t1 = ortho_tangent(t_face, b.n.xyz, at.t1);
+            attrs[m.slot].t2 = ortho_tangent(t_face, c.n.xyz, at.t2);
+        } else {
+            attrs[m.slot].t0 = ortho_tangent(at.t0.xyz, a.n.xyz, at.t0);
+            attrs[m.slot].t1 = ortho_tangent(at.t1.xyz, b.n.xyz, at.t1);
+            attrs[m.slot].t2 = ortho_tangent(at.t2.xyz, c.n.xyz, at.t2);
+        }
+    }
 }
 
 @compute @workgroup_size(64)

@@ -180,6 +180,19 @@ pub enum Csg {
         child: Box<Csg>,
         thickness: f32,
     },
+    /// Closed 2D XY polygon extruded along Z by `height` with optional edge `bevel`.
+    Extrude {
+        profile: Vec<[f32; 2]>,
+        height: f32,
+        #[serde(default)]
+        bevel: f32,
+    },
+    /// Closed 2D `(radius >= 0, y)` polygon revolved around the Y axis with optional `bevel`.
+    Lathe {
+        profile: Vec<[f32; 2]>,
+        #[serde(default)]
+        bevel: f32,
+    },
 }
 
 fn bx(c: Csg) -> Box<Csg> {
@@ -258,6 +271,112 @@ impl Csg {
             child: bx(self),
             thickness,
         }
+    }
+
+    pub fn extrude(profile: Vec<[f32; 2]>, height: f32, bevel: f32) -> Self {
+        Self::Extrude {
+            profile,
+            height: height.max(1e-4),
+            bevel: bevel.max(0.0),
+        }
+    }
+
+    pub fn lathe(profile: Vec<[f32; 2]>, bevel: f32) -> Self {
+        Self::Lathe {
+            profile,
+            bevel: bevel.max(0.0),
+        }
+    }
+
+    /// Removes the outermost unary modifier (`Mirror`, `Array`, `Radial`, `Round`, `Shell`,
+    /// `Transform`), returning its child tree.
+    pub fn pop_modifier(&self) -> Option<Self> {
+        match self {
+            Self::Transform { child, .. }
+            | Self::Mirror { child, .. }
+            | Self::Array { child, .. }
+            | Self::Radial { child, .. }
+            | Self::Round { child, .. }
+            | Self::Shell { child, .. } => Some((**child).clone()),
+            _ => None,
+        }
+    }
+
+    /// Short human-readable summary of this CSG node for inspector tree displays.
+    pub fn label(&self) -> String {
+        let axis_ch = |a: usize| ["X", "Y", "Z"][a.min(2)];
+        match self {
+            Self::Primitive { shape, .. } => match *shape {
+                Primitive::Box { size } => {
+                    format!("Box {:.2}x{:.2}x{:.2}", size[0], size[1], size[2])
+                }
+                Primitive::RoundedBox { size, radius } => {
+                    format!(
+                        "RBox {:.2}x{:.2}x{:.2} r{radius:.3}",
+                        size[0], size[1], size[2]
+                    )
+                }
+                Primitive::Cylinder { radius, height, .. } => {
+                    format!("Cyl r{radius:.2} h{height:.2}")
+                }
+                Primitive::Sphere { radius } => format!("Sphere r{radius:.2}"),
+                Primitive::Capsule { radius, height } => {
+                    format!("Capsule r{radius:.2} h{height:.2}")
+                }
+                Primitive::Torus { major, minor } => format!("Torus {major:.2}/{minor:.2}"),
+                Primitive::Cone {
+                    radius,
+                    height,
+                    top_radius,
+                } => format!("Cone {radius:.2}->{top_radius:.2} h{height:.2}"),
+            },
+            Self::Union { blend, .. } => format!("Union ({})", blend_tag(*blend)),
+            Self::Subtract { blend, .. } => format!("Subtract ({})", blend_tag(*blend)),
+            Self::Intersect { blend, .. } => format!("Intersect ({})", blend_tag(*blend)),
+            Self::Transform { .. } => "Transform".to_owned(),
+            Self::Mirror { axis, .. } => format!("Mirror {}", axis_ch(*axis)),
+            Self::Array { count, .. } => format!("Array x{count}"),
+            Self::Radial { count, axis, .. } => format!("Radial x{count} {}", axis_ch(*axis)),
+            Self::Round { radius, .. } => format!("Round {radius:.3}"),
+            Self::Shell { thickness, .. } => format!("Shell {thickness:.3}"),
+            Self::Extrude {
+                profile, height, ..
+            } => format!("Extrude {}pts h{height:.2}", profile.len()),
+            Self::Lathe { profile, .. } => format!("Lathe {}pts", profile.len()),
+        }
+    }
+
+    /// Flattens the tree into `(depth, label)` rows for UI tree inspection.
+    pub fn tree_rows(&self) -> Vec<(usize, String)> {
+        fn walk(n: &Csg, depth: usize, out: &mut Vec<(usize, String)>) {
+            out.push((depth, n.label()));
+            match n {
+                Csg::Union { a, b, .. }
+                | Csg::Subtract { a, b, .. }
+                | Csg::Intersect { a, b, .. } => {
+                    walk(a, depth + 1, out);
+                    walk(b, depth + 1, out);
+                }
+                Csg::Transform { child, .. }
+                | Csg::Mirror { child, .. }
+                | Csg::Array { child, .. }
+                | Csg::Radial { child, .. }
+                | Csg::Round { child, .. }
+                | Csg::Shell { child, .. } => walk(child, depth + 1, out),
+                Csg::Primitive { .. } | Csg::Extrude { .. } | Csg::Lathe { .. } => {}
+            }
+        }
+        let mut out = Vec::new();
+        walk(self, 0, &mut out);
+        out
+    }
+}
+
+fn blend_tag(b: Blend) -> String {
+    match b {
+        Blend::Sharp => "Sharp".to_owned(),
+        Blend::Round { radius } => format!("Round {radius:.3}"),
+        Blend::Chamfer { radius } => format!("Chamfer {radius:.3}"),
     }
 }
 
@@ -362,6 +481,49 @@ impl Csg {
             }
             Self::Round { child, radius } => grow(child.bounds(), radius.max(0.0)),
             Self::Shell { child, thickness } => grow(child.bounds(), thickness.abs() * 0.5),
+            Self::Extrude {
+                profile,
+                height,
+                bevel,
+            } => {
+                let mut lo = Vec3::splat(f32::MAX);
+                let mut hi = Vec3::splat(f32::MIN);
+                let hh = height.abs() * 0.5;
+                for &[x, y] in profile {
+                    lo = lo.min(Vec3::new(x, y, -hh));
+                    hi = hi.max(Vec3::new(x, y, hh));
+                }
+                if lo.x > hi.x {
+                    return Aabb {
+                        min: Vec3::ZERO,
+                        max: Vec3::ZERO,
+                    };
+                }
+                grow(Aabb { min: lo, max: hi }, bevel.max(0.0))
+            }
+            Self::Lathe { profile, bevel } => {
+                let mut r_max = 0.0f32;
+                let mut y_min = f32::MAX;
+                let mut y_max = f32::MIN;
+                for &[r, y] in profile {
+                    r_max = r_max.max(r.abs());
+                    y_min = y_min.min(y);
+                    y_max = y_max.max(y);
+                }
+                if y_min > y_max {
+                    return Aabb {
+                        min: Vec3::ZERO,
+                        max: Vec3::ZERO,
+                    };
+                }
+                grow(
+                    Aabb {
+                        min: Vec3::new(-r_max, y_min, -r_max),
+                        max: Vec3::new(r_max, y_max, r_max),
+                    },
+                    bevel.max(0.0),
+                )
+            }
         }
     }
 }

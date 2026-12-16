@@ -6,11 +6,12 @@ use anyhow::Result;
 use solis_core::glam::Vec3;
 use solis_core::graph::SceneGraph;
 use solis_gpu::{DeformRefit, GpuContext, PathTracer};
-use solis_rig::{skin_mesh_with_morphs, skin_to_deform_verts_with_morphs, SkinMode};
+use solis_rig::{blend_poses, skin_mesh_with_morphs, skin_to_deform_verts_with_morphs, SkinMode};
 
 use super::deform::{MAX_SAH_GROWTH, QUALITY_INTERVAL};
+use super::rig::RigMode;
 use super::Editor;
-use crate::gizmo::View;
+use crate::gizmo::{self, Mode, View};
 
 fn rig_gpu_layout(g: &SceneGraph, target_node: usize) -> (Vec<[u32; 4]>, usize) {
     let mut maps = Vec::new();
@@ -158,9 +159,10 @@ impl Editor {
 
         if self.rig.playing {
             let now = Instant::now();
-            let dt = self.rig.last_tick.map_or(1.0 / 60.0, |prev| {
+            let raw_dt = self.rig.last_tick.map_or(1.0 / 60.0, |prev| {
                 (now - prev).as_secs_f32().clamp(0.0, 0.05)
             });
+            let dt = raw_dt * self.rig.speed.clamp(0.05, 4.0);
             self.rig.last_tick = Some(now);
             if let Some(asset) = self.rig.assets.get_mut(&slot) {
                 let dur = asset.active_duration();
@@ -194,7 +196,13 @@ impl Editor {
             return Ok(false);
         };
         let local_gy = self.local_ground_y(node, self.rig.ground_y);
-        let pose = asset.effective_pose(self.rig.foot_lock, local_gy);
+        let mut pose = asset.effective_pose(self.rig.foot_lock, local_gy);
+        if self.rig.blend_alpha > 1e-3 && asset.custom_pose.is_none() {
+            if let Some(target_clip) = asset.clips.get(self.rig.blend_clip) {
+                let pb = target_clip.sample(&asset.skeleton, asset.time);
+                pose = blend_poses(&pose, &pb, self.rig.blend_alpha);
+            }
+        }
         let mw = asset.effective_morph_weights();
         let t0 = Instant::now();
         let attachments_moved = self.apply_socket_transforms_for(node, &asset, &pose);
@@ -321,24 +329,133 @@ impl Editor {
         let Some(asset) = self.rig_asset(sel) else {
             return;
         };
-        let pose = asset.effective_pose(
-            self.rig.foot_lock,
-            self.local_ground_y(sel, self.rig.ground_y),
-        );
-        if self.rig.show_skeleton {
-            let joint_pos = asset.skeleton.world_pose_positions(&pose);
-            let bone_stroke = egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(240, 195, 70));
-            for (i, j) in asset.skeleton.joints.iter().enumerate() {
-                if let Some(p_idx) = j.parent {
-                    if let (Some(a), Some(b)) = (proj(joint_pos[p_idx]), proj(joint_pos[i])) {
-                        painter.line_segment([a, b], bone_stroke);
+        let pose = if self.rig.mode == RigMode::RestEdit {
+            asset.skeleton.rest_pose()
+        } else {
+            let mut p = asset.effective_pose(
+                self.rig.foot_lock,
+                self.local_ground_y(sel, self.rig.ground_y),
+            );
+            if self.rig.blend_alpha > 1e-3 && asset.custom_pose.is_none() {
+                if let Some(tc) = asset.clips.get(self.rig.blend_clip) {
+                    p = blend_poses(
+                        &p,
+                        &tc.sample(&asset.skeleton, asset.time),
+                        self.rig.blend_alpha,
+                    );
+                }
+            }
+            p
+        };
+
+        let sel_j = self
+            .rig
+            .selected_joint
+            .min(asset.skeleton.joints.len().saturating_sub(1));
+
+        // Weight Paint heatmap + 3D brush ring.
+        if self.rig.mode == RigMode::WeightPaint {
+            if let (Some(weights), Some(cur_mesh)) =
+                (&asset.weights, self.graph.meshes.get(node.mesh))
+            {
+                let nv = cur_mesh.positions.len();
+                let step = (nv / 6000).max(1);
+                let cam_pos = view.cam.position;
+                let norm_mat = world_xform.transpose().inverse();
+                for vi in (0..nv).step_by(step) {
+                    let wp = world_xform.transform_point3(cur_mesh.positions[vi]);
+                    // Front-facing filter so back-of-character dots don't clutter the heatmap.
+                    if let Some(ns) = &cur_mesh.normals {
+                        if let Some(&ln) = ns.get(vi) {
+                            let wn = norm_mat.transform_vector3(ln);
+                            if wn.dot(cam_pos - wp) < -0.1 {
+                                continue;
+                            }
+                        }
+                    }
+                    if let Some(pt) = view.project(wp).map(|p| egui::pos2(p.x / ppp, p.y / ppp)) {
+                        let w = weights.weight_of(vi, sel_j);
+                        let col = weight_heatmap_color(w);
+                        let r = if w > 0.02 { 3.2 } else { 1.8 };
+                        painter.circle_filled(pt, r, col);
                     }
                 }
             }
-            for &jp in &joint_pos {
-                if let Some(pt) = proj(jp) {
-                    painter.circle_filled(pt, 3.5, egui::Color32::from_rgb(255, 110, 60));
+            if let Some((wh, wn)) = self.rig.weight_cursor {
+                let world_r = self.rig.weight_radius * node.transform.clamped_scale().max_element();
+                let t1 = wn.any_orthonormal_vector();
+                let t2 = wn.cross(t1);
+                let mut ring = Vec::with_capacity(33);
+                for k in 0..=32 {
+                    let a = k as f32 / 32.0 * std::f32::consts::TAU;
+                    let p = wh + (t1 * a.cos() + t2 * a.sin()) * world_r;
+                    if let Some(sp) = view.project(p) {
+                        ring.push(egui::pos2(sp.x / ppp, sp.y / ppp));
+                    }
                 }
+                if ring.len() >= 3 {
+                    painter.add(egui::Shape::line(
+                        ring,
+                        egui::Stroke::new(1.8_f32, egui::Color32::from_rgb(255, 195, 64)),
+                    ));
+                }
+            }
+        }
+
+        if self.rig.show_skeleton {
+            let joint_pos = asset.skeleton.world_pose_positions(&pose);
+            let ik_parents = if self.rig.mode == RigMode::Pose && self.rig.ik_drag {
+                asset.skeleton.joints.get(sel_j).and_then(|j| {
+                    let mid = j.parent?;
+                    let upper = asset.skeleton.joints.get(mid)?.parent?;
+                    Some((upper, mid))
+                })
+            } else {
+                None
+            };
+            let bone_col = egui::Color32::from_rgb(235, 190, 72);
+            let sel_col = egui::Color32::from_rgb(72, 232, 255);
+            let ik_col = egui::Color32::from_rgb(95, 230, 145);
+
+            for (i, j) in asset.skeleton.joints.iter().enumerate() {
+                if let Some(p_idx) = j.parent {
+                    let is_sel = p_idx == sel_j || i == sel_j;
+                    let is_ik = ik_parents.is_some_and(|(u, m)| p_idx == u || p_idx == m);
+                    let col = if is_sel {
+                        sel_col
+                    } else if is_ik {
+                        ik_col
+                    } else {
+                        bone_col
+                    };
+                    if let (Some(a), Some(b)) = (proj(joint_pos[p_idx]), proj(joint_pos[i])) {
+                        draw_octa_bone(painter, a, b, col, is_sel);
+                    }
+                }
+            }
+            for (i, &jp) in joint_pos.iter().enumerate() {
+                if let Some(pt) = proj(jp) {
+                    let is_sel = i == sel_j && self.rig.mode != RigMode::Object;
+                    let r = if is_sel { 5.2 } else { 3.5 };
+                    let col = if is_sel {
+                        sel_col
+                    } else {
+                        egui::Color32::from_rgb(255, 110, 60)
+                    };
+                    painter.circle_filled(pt, r, col);
+                }
+            }
+        }
+
+        // Interactive joint gizmo in Pose / RestEdit mode.
+        if matches!(self.rig.mode, RigMode::Pose | RigMode::RestEdit) {
+            if let Some(t) = self.rig_joint_transform(sel) {
+                let gmode = if self.rig.mode == RigMode::RestEdit {
+                    Mode::Move
+                } else {
+                    self.mode
+                };
+                gizmo::draw(painter, view, gmode, &t, self.hot_axis, ppp);
             }
         }
 
@@ -371,4 +488,56 @@ impl Editor {
             }
         }
     }
+}
+
+fn weight_heatmap_color(w: f32) -> egui::Color32 {
+    let t = w.clamp(0.0, 1.0);
+    let (r, g, b) = if t < 0.25 {
+        let u = t / 0.25;
+        (28.0, 60.0 + u * 155.0, 195.0 + u * 55.0)
+    } else if t < 0.5 {
+        let u = (t - 0.25) / 0.25;
+        (28.0 + u * 35.0, 215.0 + u * 15.0, 250.0 - u * 170.0)
+    } else if t < 0.75 {
+        let u = (t - 0.5) / 0.25;
+        (63.0 + u * 190.0, 230.0 - u * 15.0, 80.0 - u * 50.0)
+    } else {
+        let u = (t - 0.75) / 0.25;
+        (253.0, 215.0 - u * 175.0, 30.0)
+    };
+    let a = if t < 0.01 { 125 } else { 225 };
+    egui::Color32::from_rgba_unmultiplied(r as u8, g as u8, b as u8, a)
+}
+
+fn draw_octa_bone(
+    painter: &egui::Painter,
+    a: egui::Pos2,
+    b: egui::Pos2,
+    color: egui::Color32,
+    selected: bool,
+) {
+    let d = b - a;
+    let len = d.length();
+    let stroke = egui::Stroke::new(if selected { 2.0_f32 } else { 1.4_f32 }, color);
+    if len < 8.0 {
+        painter.line_segment([a, b], stroke);
+        return;
+    }
+    let dir = d / len;
+    let perp = egui::vec2(-dir.y, dir.x);
+    let w = (len * 0.11).clamp(3.0, 9.0);
+    let shoulder = a + d * 0.18;
+    let p_l = shoulder + perp * w;
+    let p_r = shoulder - perp * w;
+    let fill = egui::Color32::from_rgba_unmultiplied(
+        color.r(),
+        color.g(),
+        color.b(),
+        if selected { 68 } else { 36 },
+    );
+    painter.add(egui::Shape::convex_polygon(
+        vec![a, p_l, b, p_r],
+        fill,
+        stroke,
+    ));
 }

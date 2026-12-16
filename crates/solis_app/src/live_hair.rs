@@ -139,7 +139,7 @@ fn generate(ed: &mut Editor, args: &Value) -> Result<Value> {
     let hair = ed.hair_generate(emitter, &p).map_err(|e| anyhow!(e))?;
     if let Some(sh) = args.get("shading").filter(|v| v.is_object()) {
         let s = shading(ed.hair.shading, sh)?;
-        ed.hair_set_shading(hair, s).map_err(|e| anyhow!(e))?;
+        ed.hair_apply_shading(hair, s).map_err(|e| anyhow!(e))?;
     }
     Ok(status(ed, hair))
 }

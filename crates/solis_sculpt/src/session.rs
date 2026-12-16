@@ -7,7 +7,7 @@ use std::time::Instant;
 use glam::Vec3;
 use solis_core::scene::Mesh;
 
-use crate::brush::{apply_dab, Brush, BrushKind, Dab};
+use crate::brush::{apply_mirrored_dab, Brush, BrushKind, Dab};
 use crate::remesh::Remesher;
 use crate::volume::{BrickSnapshot, Volume};
 
@@ -139,15 +139,8 @@ impl Sculpt {
             delta,
             tangent,
         };
-        for s in a.brush.mirrors() {
-            let changed = apply_dab(
-                &mut self.vol,
-                &a.brush,
-                &base.mirrored(s),
-                Some(&mut a.before),
-            );
-            self.mesher.mark(changed);
-        }
+        let changed = apply_mirrored_dab(&mut self.vol, &a.brush, &base, Some(&mut a.before));
+        self.mesher.mark(changed);
         let ms = t0.elapsed().as_secs_f64() * 1e3;
         self.stats.dabs += 1;
         self.stats.last_dab_ms = ms;

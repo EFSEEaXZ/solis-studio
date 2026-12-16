@@ -37,7 +37,7 @@ pub(super) enum FileAction {
 /// Project path, HDRI path, dialog and status line of the Studio window.
 pub(super) struct Files {
     path: Option<PathBuf>,
-    hdri: Option<PathBuf>,
+    pub(super) hdri: Option<PathBuf>,
     dialog: Option<Dialog>,
     status: Option<(String, bool, Instant)>,
     max_bounces: u32,
@@ -192,33 +192,29 @@ impl State {
                 denoise: s.denoise,
                 denoise_iterations: s.dn_iterations,
             },
+            extras: self.editor.export_project_extras(),
             graph,
         }
     }
 
+    pub(super) fn save_project_checked(&mut self, path: &Path) -> Result<()> {
+        project::save(&self.project(), path)?;
+        self.files.path = Some(path.to_path_buf());
+        self.update_title();
+        self.files.report(format!("Saved {}", path.display()), true);
+        Ok(())
+    }
+
     fn save_project(&mut self, path: &Path) {
-        match project::save(&self.project(), path) {
-            Ok(()) => {
-                self.files.path = Some(path.to_path_buf());
-                self.update_title();
-                self.files.report(format!("Saved {}", path.display()), true);
-            }
-            Err(e) => self.files.report(format!("Save failed: {e:#}"), false),
+        if let Err(e) = self.save_project_checked(path) {
+            self.files.report(format!("Save failed: {e:#}"), false);
         }
     }
 
-    /// Replaces the scene with the project at `path` (fresh history and accumulation).
-    /// Read errors go to the status line; GPU errors are returned.
-    fn open_project(&mut self, path: &Path) -> Result<()> {
-        let p = match project::load(path) {
-            Ok(p) => p,
-            Err(e) => {
-                self.files.report(format!("Open failed: {e:#}"), false);
-                return Ok(());
-            }
-        };
+    pub(super) fn open_project_loaded(&mut self, p: Project, path: &Path) -> Result<()> {
         self.editor = Editor::from_graph(p.graph, p.mesh_csg);
         self.editor.set_sculpt_volumes(p.mesh_sculpt);
+        self.editor.import_project_extras(p.extras);
         self.editor.phys.fluid.gpu = Some(crate::physics_fluid::GpuHandle::new(&self.gpu.ctx));
         self.orbit = p.orbit;
         self.home = p.orbit;
@@ -237,6 +233,23 @@ impl State {
         self.files
             .report(format!("Opened {}", path.display()), true);
         Ok(())
+    }
+
+    pub(super) fn open_project_checked(&mut self, path: &Path) -> Result<()> {
+        let p = project::load(path)?;
+        self.open_project_loaded(p, path)
+    }
+
+    /// Replaces the scene with the project at `path` (fresh history and accumulation).
+    /// Read errors go to the status line; GPU errors are returned.
+    fn open_project(&mut self, path: &Path) -> Result<()> {
+        match project::load(path) {
+            Ok(p) => self.open_project_loaded(p, path),
+            Err(e) => {
+                self.files.report(format!("Open failed: {e:#}"), false);
+                Ok(())
+            }
+        }
     }
 
     /// Replaces the scene with a built-in demo from the Demos menu: fresh history, the

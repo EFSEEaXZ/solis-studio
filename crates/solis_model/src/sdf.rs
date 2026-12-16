@@ -16,6 +16,8 @@ enum Node {
     Radial(Box<Node>, Vec<Mat3>),
     Round(Box<Node>, f32),
     Shell(Box<Node>, f32),
+    Extrude(Vec<Vec2>, f32, f32),
+    Lathe(Vec<Vec2>, f32),
 }
 
 /// Inverse of an `Xform`: p_local = rot^T (p - t) / s, distance scales by s.
@@ -65,6 +67,19 @@ fn compile(c: &Csg) -> Node {
         }
         Csg::Round { child, radius } => Node::Round(b(child), radius.max(0.0)),
         Csg::Shell { child, thickness } => Node::Shell(b(child), thickness.abs() * 0.5),
+        Csg::Extrude {
+            profile,
+            height,
+            bevel,
+        } => Node::Extrude(
+            profile.iter().copied().map(Vec2::from).collect(),
+            height.abs() * 0.5,
+            bevel.max(0.0),
+        ),
+        Csg::Lathe { profile, bevel } => Node::Lathe(
+            profile.iter().copied().map(Vec2::from).collect(),
+            bevel.max(0.0),
+        ),
     }
 }
 
@@ -91,6 +106,43 @@ fn sd_cone(p: Vec3, h: f32, r1: f32, r2: f32) -> f32 {
     let cb = q - k1 + k2 * ((k1 - q).dot(k2) / k2.length_squared().max(1e-12)).clamp(0.0, 1.0);
     let s = if cb.x < 0.0 && ca.y < 0.0 { -1.0 } else { 1.0 };
     s * ca.length_squared().min(cb.length_squared()).sqrt()
+}
+
+/// Exact 2D polygon SDF (Inigo Quilez), independent of vertex winding.
+fn sd_polygon_2d(p: Vec2, pts: &[Vec2]) -> f32 {
+    if pts.len() < 3 {
+        return 1e6;
+    }
+    let mut d2 = (p - pts[0]).length_squared();
+    let mut s = 1.0f32;
+    let n = pts.len();
+    for i in 0..n {
+        let a = pts[i];
+        let b = pts[(i + 1) % n];
+        let e = b - a;
+        let w = p - a;
+        let t = (w.dot(e) / e.length_squared().max(1e-12)).clamp(0.0, 1.0);
+        let q = w - e * t;
+        d2 = d2.min(q.length_squared());
+        let c1 = p.y >= a.y;
+        let c2 = p.y < b.y;
+        let c3 = e.x * w.y > e.y * w.x;
+        if (c1 && c2 && c3) || (!c1 && !c2 && !c3) {
+            s = -s;
+        }
+    }
+    s * d2.sqrt()
+}
+
+fn sd_extrude(p: Vec3, pts: &[Vec2], hh: f32, bevel: f32) -> f32 {
+    let d2 = sd_polygon_2d(Vec2::new(p.x, p.y), pts);
+    let w = Vec2::new(d2, p.z.abs() - hh);
+    w.max(Vec2::ZERO).length() + w.max_element().min(0.0) - bevel
+}
+
+fn sd_lathe(p: Vec3, pts: &[Vec2], bevel: f32) -> f32 {
+    let q = Vec2::new(Vec2::new(p.x, p.z).length(), p.y);
+    sd_polygon_2d(q, pts) - bevel
 }
 
 fn prim(shape: &Primitive, p: Vec3) -> f32 {
@@ -163,6 +215,8 @@ impl Node {
                 .fold(f32::INFINITY, f32::min),
             Self::Round(c, r) => c.eval(p) - r,
             Self::Shell(c, t) => c.eval(p).abs() - t,
+            Self::Extrude(pts, hh, bevel) => sd_extrude(p, pts, *hh, *bevel),
+            Self::Lathe(pts, bevel) => sd_lathe(p, pts, *bevel),
         }
     }
 }

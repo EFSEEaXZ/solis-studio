@@ -10,6 +10,7 @@ fn front_view() -> View {
         },
         width: 800.0,
         height: 600.0,
+        ortho_half_h: 0.0,
     }
 }
 

@@ -13,10 +13,11 @@ use solis_rig::{GameClip, JointConstraint};
 use crate::editor::Editor;
 use crate::live::node_arg;
 
-pub const PREFAB_TOOLS: [&str; 6] = [
+pub const PREFAB_TOOLS: [&str; 7] = [
     "solve_ik",
     "add_socket",
     "attach_to_socket",
+    "detach_rig_socket",
     "bake_anim_pack",
     "generate_colliders",
     "export_game_prefab",
@@ -397,12 +398,27 @@ fn export_game_prefab_tool(ed: &Editor, args: &Value) -> Result<Value> {
     }))
 }
 
+fn detach_socket_tool(ed: &mut Editor, args: &Value) -> Result<Value> {
+    let i = node_arg(ed, args, "node")?;
+    let socket = args
+        .get("socket")
+        .and_then(Value::as_str)
+        .context("missing 'socket' name")?;
+    let detached = ed.detach_rig_socket(i, socket).map_err(|e| anyhow!(e))?;
+    Ok(json!({
+        "node": ed.graph.nodes[i].name,
+        "socket": socket,
+        "detached": detached,
+    }))
+}
+
 /// Live MCP dispatch for IK, sockets, game clips, colliders and prefab export.
 pub fn prefab_tool(ed: &mut Editor, tool: &str, args: &Value) -> Option<Result<Value>> {
     Some(match tool {
         "solve_ik" => solve_ik_tool(ed, args),
         "add_socket" => add_socket_tool(ed, args),
         "attach_to_socket" => attach_to_socket_tool(ed, args),
+        "detach_rig_socket" => detach_socket_tool(ed, args),
         "bake_anim_pack" => bake_anim_pack_tool(ed, args),
         "generate_colliders" => generate_colliders_tool(ed, args),
         "export_game_prefab" => export_game_prefab_tool(ed, args),
@@ -463,6 +479,15 @@ pub fn prefab_schemas(node: &Value) -> Vec<Value> {
                 "position": v3,
                 "rotation_deg": v3,
                 "scale": {"type": ["number", "array"]}
+            }),
+        ),
+        tool(
+            "detach_rig_socket",
+            "Detach any scene node attached to a named socket on a rigged node. One undo step.",
+            &["node", "socket"],
+            json!({
+                "node": node,
+                "socket": {"type": "string"}
             }),
         ),
         tool(

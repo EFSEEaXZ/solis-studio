@@ -18,10 +18,60 @@ use solis_rig::{
     auto_skin, clamp_pose_to_ground, default_sockets_for, generate_clip, generate_starter_clips,
     skin_mesh_with_morphs, AnimationClip, AttachmentSocket, ChannelTarget, FootLockConfig,
     Interpolation, MorphSet, Pose, RigPreset, Skeleton, SkinConfig, SkinMode, SkinStats,
-    SkinWeights, StarterClip,
+    SkinWeights, StarterClip, WeightBrushMode,
 };
 
 use super::Editor;
+use crate::gizmo::Drag;
+
+/// Interactive rigging viewport mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum RigMode {
+    #[default]
+    Object,
+    Pose,
+    RestEdit,
+    WeightPaint,
+}
+
+impl RigMode {
+    pub const ALL: [Self; 4] = [Self::Object, Self::Pose, Self::RestEdit, Self::WeightPaint];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Object => "Obj",
+            Self::Pose => "Pose",
+            Self::RestEdit => "Rest",
+            Self::WeightPaint => "Weight",
+        }
+    }
+}
+
+/// Active viewport gizmo drag on a joint (FK/IK Pose Mode or Rest Edit Mode).
+#[derive(Debug, Clone)]
+pub(crate) struct RigGizmoDrag {
+    pub node: usize,
+    pub slot: usize,
+    pub joint: usize,
+    pub mode: RigMode,
+    pub gizmo: Drag,
+    pub start_asset: RigAsset,
+    pub start_pose: Pose,
+    pub parent_world_q: Quat,
+    pub parent_world_inv: solis_core::glam::Mat4,
+    pub ik_chain: Option<(usize, usize, usize)>,
+    pub before: solis_core::history::EditState,
+}
+
+/// Active 3D weight paint stroke on a skinned mesh.
+#[derive(Debug, Clone)]
+pub(crate) struct WeightStroke {
+    pub node: usize,
+    pub slot: usize,
+    pub joint: usize,
+    pub mode: WeightBrushMode,
+    pub before: solis_core::history::EditState,
+}
 
 /// Value payload for [`Editor::set_rig_keyframe`].
 #[derive(Debug, Clone, Copy)]
@@ -38,7 +88,7 @@ pub struct SocketAttachment {
 }
 
 /// Rig, skin weights, sockets and animation clips bound to a mesh slot in `SceneGraph::meshes`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RigAsset {
     /// Append-only index of the undeformed rest-pose mesh in `SceneGraph::meshes`.
     pub rest_mesh: usize,
@@ -125,6 +175,23 @@ impl RigAsset {
 pub struct RigState {
     pub preset: RigPreset,
     pub skin_mode: SkinMode,
+    pub mode: RigMode,
+    pub ik_drag: bool,
+    pub auto_key: bool,
+    pub interp: Interpolation,
+    pub speed: f32,
+    pub move_children: bool,
+    pub sym_x: bool,
+    pub weight_mode: WeightBrushMode,
+    pub weight_radius: f32,
+    pub weight_strength: f32,
+    pub weight_cursor: Option<(Vec3, Vec3)>,
+    pub copied_pose: Option<Pose>,
+    pub blend_clip: usize,
+    pub blend_alpha: f32,
+    pub blend_duration: f32,
+    pub new_bone_name: String,
+    pub timeline_open: bool,
     pub selected_joint: usize,
     pub selected_socket: usize,
     pub attach_target: usize,
@@ -141,6 +208,8 @@ pub struct RigState {
     pub import_glb_path: String,
     pub selected_imported_clip: usize,
     pub morph_status: Option<String>,
+    pub(crate) gizmo_drag: Option<RigGizmoDrag>,
+    pub(crate) weight_stroke: Option<WeightStroke>,
     // Live GPU playback state (used by `editor_rig_sync.rs`).
     pub playing: bool,
     pub play_node: Option<usize>,
@@ -159,6 +228,23 @@ impl Default for RigState {
         Self {
             preset: RigPreset::Humanoid,
             skin_mode: SkinMode::DualQuaternion,
+            mode: RigMode::Object,
+            ik_drag: true,
+            auto_key: false,
+            interp: Interpolation::Cubic,
+            speed: 1.0,
+            move_children: false,
+            sym_x: true,
+            weight_mode: WeightBrushMode::Add,
+            weight_radius: 0.12,
+            weight_strength: 0.45,
+            weight_cursor: None,
+            copied_pose: None,
+            blend_clip: 0,
+            blend_alpha: 0.0,
+            blend_duration: 0.35,
+            new_bone_name: "Bone.L".to_owned(),
+            timeline_open: false,
             selected_joint: 0,
             selected_socket: 0,
             attach_target: 0,
@@ -175,6 +261,8 @@ impl Default for RigState {
             import_glb_path: "external_anim.glb".to_owned(),
             selected_imported_clip: 0,
             morph_status: None,
+            gizmo_drag: None,
+            weight_stroke: None,
             playing: false,
             play_node: None,
             play_slot: None,
@@ -204,6 +292,8 @@ impl RigState {
         self.play_node = None;
         self.play_slot = None;
         self.last_tick = None;
+        self.gizmo_drag = None;
+        self.weight_stroke = None;
         self.invalidate_gpu();
     }
 }

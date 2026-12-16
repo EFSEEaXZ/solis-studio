@@ -44,7 +44,7 @@ https://github.com/user-attachments/assets/88804635-769d-49f6-8797-44ed0ec53c3b
     </td>
     <td width="50%" valign="top">
       <p><img src="https://img.shields.io/badge/Game%20Assets-QEM%20%2B%20UV%20%2B%20Smart%20PBR-1c1c20?style=flat-square&labelColor=111113&logo=rust&logoColor=d4a359" alt="Game Assets" /></p>
-      Quadric Error Metrics decimation &amp; LOD chains, LSCM auto-UV unwrapping, MikkTSpace tangents, GPU Normal/AO/Curvature baking and procedural Smart PBR Materials (<code>WornSteel</code>, <code>MossyStone</code>, <code>AgedBrass</code>, <code>PaintedMetal</code>, <code>CarvedWood</code>).
+      Quadric Error Metrics decimation &amp; LOD chains, LSCM auto-UV unwrapping, MikkTSpace tangents, GPU Normal/AO/Curvature baking and procedural Smart PBR Materials (<code>WornSteel</code>, <code>MossyStone</code>, <code>PaintedArmor</code>, <code>StylizedWood</code>, <code>OrganicLeather</code>).
     </td>
   </tr>
   <tr>

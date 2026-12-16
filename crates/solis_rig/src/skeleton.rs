@@ -205,6 +205,126 @@ impl Skeleton {
         self.recompute_inverse_bind_matrices()
     }
 
+    /// Appends a new bone under `parent` at `world_pos` (recomputes inverse bind matrices).
+    pub fn add_bone(
+        &mut self,
+        parent: Option<usize>,
+        name: impl Into<String>,
+        world_pos: Vec3,
+    ) -> Result<usize, String> {
+        if !world_pos.is_finite() {
+            return Err("bone position must be finite".to_owned());
+        }
+        let world = self.world_rest_transforms();
+        let parent_inv = match parent {
+            Some(p) => world
+                .get(p)
+                .ok_or_else(|| format!("parent joint {p} out of range"))?
+                .inverse(),
+            None => Mat4::IDENTITY,
+        };
+        let base = name.into();
+        let mut final_name = base.clone();
+        let mut suffix = 1u32;
+        while self.find_joint(&final_name).is_some() {
+            final_name = format!("{base}.{suffix:03}");
+            suffix += 1;
+        }
+        let idx = self.joints.len();
+        self.joints.push(Joint {
+            name: final_name,
+            parent,
+            rest_translation: parent_inv.transform_point3(world_pos),
+            rest_rotation: Quat::IDENTITY,
+            rest_scale: Vec3::ONE,
+            inverse_bind_matrix: Mat4::IDENTITY,
+        });
+        self.recompute_inverse_bind_matrices()?;
+        Ok(idx)
+    }
+
+    /// Removes `joint`, reparenting its direct children to `joint.parent` while preserving
+    /// their world rest positions. Returns the old-to-new joint index map.
+    pub fn remove_bone(&mut self, joint: usize) -> Result<Vec<Option<usize>>, String> {
+        if self.joints.len() <= 1 {
+            return Err("skeleton must keep at least one joint".to_owned());
+        }
+        if joint >= self.joints.len() {
+            return Err(format!("joint {joint} out of range"));
+        }
+        let old_world = self.world_rest_transforms();
+        let new_parent = self.joints[joint].parent;
+        let children = self.children_of(joint);
+        let parent_inv = match new_parent {
+            Some(p) => old_world[p].inverse(),
+            None => Mat4::IDENTITY,
+        };
+        for c in children {
+            let cw = old_world[c].transform_point3(Vec3::ZERO);
+            self.joints[c].parent = new_parent;
+            self.joints[c].rest_translation = parent_inv.transform_point3(cw);
+        }
+        let old_len = self.joints.len();
+        self.joints.remove(joint);
+        let mut map = Vec::with_capacity(old_len);
+        for i in 0..old_len {
+            if i == joint {
+                map.push(None);
+            } else if i < joint {
+                map.push(Some(i));
+            } else {
+                map.push(Some(i - 1));
+            }
+        }
+        for j in &mut self.joints {
+            j.parent = j.parent.and_then(|p| map[p]);
+        }
+        self.recompute_inverse_bind_matrices()?;
+        Ok(map)
+    }
+
+    /// Renames `joint`.
+    pub fn rename_bone(&mut self, joint: usize, name: impl Into<String>) -> Result<(), String> {
+        let nm = name.into();
+        let trimmed = nm.trim();
+        if trimmed.is_empty() {
+            return Err("bone name cannot be empty".to_owned());
+        }
+        let j = self
+            .joints
+            .get_mut(joint)
+            .ok_or_else(|| format!("joint {joint} out of range"))?;
+        j.name = trimmed.to_owned();
+        Ok(())
+    }
+
+    /// Mirrors all unmatched `.L` / `_L` / `Left` bones across X = 0 into `.R` counterparts.
+    /// Returns the number of newly created mirror bones.
+    pub fn symmetrize_bones(&mut self) -> Result<usize, String> {
+        let mut added = 0usize;
+        let orig_len = self.joints.len();
+        for i in 0..orig_len {
+            let name = self.joints[i].name.clone();
+            let Some(mname) = crate::pose_ops::mirror_joint_name(&name) else {
+                continue;
+            };
+            if self.find_joint(&mname).is_some() {
+                continue;
+            }
+            let pos = self.world_rest_positions()[i];
+            let mirror_pos = Vec3::new(-pos.x, pos.y, pos.z);
+            let mirror_parent = self.joints[i].parent.map(|p| {
+                let pname = &self.joints[p].name;
+                crate::pose_ops::mirror_joint_name(pname)
+                    .and_then(|mp| self.find_joint(&mp))
+                    .unwrap_or(p)
+            });
+            self.add_bone(mirror_parent, mname, mirror_pos)?;
+            added += 1;
+        }
+        Ok(added)
+    }
+
     /// Bone segments for auto-skinning and viewport overlay. Each parent->child edge is
     /// owned by `parent`; leaf joints receive a short virtual tip segment along parent->leaf.
     pub fn bone_segments(&self, bounds_hint: Option<(Vec3, Vec3)>) -> Vec<BoneSegment> {

@@ -26,6 +26,7 @@ mod live_gamedev;
 mod live_hair;
 mod live_morph;
 mod live_physics;
+mod live_poly;
 mod live_prefab;
 mod live_rig;
 mod live_sculpt;
@@ -45,6 +46,7 @@ mod physics_panel;
 mod physics_panel_deform;
 mod physics_panel_fluid;
 mod physics_sim;
+mod poly_panel;
 mod prefab_cmd;
 mod presets;
 mod project;
@@ -55,6 +57,8 @@ mod sculpt_panel;
 mod sequence;
 mod smart_tex_panel;
 mod texture_cmd;
+mod timeline;
+mod uv_viewer;
 mod viewer;
 mod viewer_gpu;
 mod world_cmd;
@@ -81,7 +85,7 @@ fn run() -> Result<()> {
         cli::Command::Mcp(live) => mcp::run(live),
         cli::Command::Sequence(shot, out) => sequence::run(&shot, &out),
         cli::Command::DumpScene(opts, out) => {
-            let scene = scenes::load_scene(&opts.scene)?;
+            let scene = scenes::load_scene_for(&opts)?;
             let export = export_scene(&scene, opts.width, opts.height, opts.max_bounces);
             std::fs::write(&out, to_json(&export)?)
                 .with_context(|| format!("cannot write {}", out.display()))?;

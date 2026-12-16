@@ -10,7 +10,7 @@ use crate::buffers::pixel_buffer;
 use crate::context::GpuContext;
 use crate::tracer::PathTracer;
 
-const SHADER: &str = include_str!("shaders/denoise.wgsl");
+pub const SHADER: &str = include_str!("shaders/denoise.wgsl");
 const WORKGROUP: u32 = 8;
 /// Upper bound for the iteration count (hole spacing 1, 2, 4, 8, 16).
 pub const MAX_ITERATIONS: u32 = 5;

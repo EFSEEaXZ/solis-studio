@@ -23,6 +23,7 @@ pub struct HairSystem {
     pub emitter: usize,
     pub groom: Groom,
     undo: Vec<Groom>,
+    redo: Vec<Groom>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -76,6 +77,40 @@ impl Default for HairState {
             stats: HairStats::default(),
             error: None,
             systems: BTreeMap::new(),
+        }
+    }
+}
+
+impl HairState {
+    pub(super) fn remap_emitters(&mut self, map: &[Option<usize>]) {
+        for sys in self.systems.values_mut() {
+            sys.emitter = map
+                .get(sys.emitter)
+                .copied()
+                .flatten()
+                .unwrap_or(usize::MAX);
+        }
+    }
+
+    pub(crate) fn export_grooms(&self) -> BTreeMap<usize, (usize, Groom)> {
+        self.systems
+            .iter()
+            .map(|(&slot, sys)| (slot, (sys.emitter, sys.groom.clone())))
+            .collect()
+    }
+
+    pub(crate) fn import_grooms(&mut self, grooms: BTreeMap<usize, (usize, Groom)>) {
+        self.systems.clear();
+        for (slot, (emitter, groom)) in grooms {
+            self.systems.insert(
+                slot,
+                HairSystem {
+                    emitter,
+                    groom,
+                    undo: Vec::new(),
+                    redo: Vec::new(),
+                },
+            );
         }
     }
 }
@@ -192,6 +227,7 @@ impl Editor {
                 emitter,
                 groom,
                 undo: Vec::new(),
+                redo: Vec::new(),
             },
         );
         self.hair.stats = stats;
@@ -238,6 +274,7 @@ impl Editor {
                 emitter,
                 groom,
                 undo: Vec::new(),
+                redo: Vec::new(),
             },
         );
         self.geometry_dirty = true;
@@ -284,6 +321,7 @@ impl Editor {
         }
         let old = std::mem::replace(&mut sys.groom, groom);
         sys.undo.push(old);
+        sys.redo.clear();
         if sys.undo.len() > HISTORY {
             sys.undo.remove(0);
         }
@@ -355,29 +393,75 @@ impl Editor {
         let Some(prev) = sys.undo.pop() else {
             return Ok(false);
         };
-        sys.groom = prev;
+        let cur = std::mem::replace(&mut sys.groom, prev);
+        sys.redo.push(cur);
         self.hair_rebuild(hair)?;
         Ok(true)
+    }
+
+    /// Re-applies the last undone styling step of `hair`.
+    pub fn hair_redo(&mut self, hair: usize) -> Result<bool, String> {
+        let slot = self.graph.nodes.get(hair).ok_or("no such node")?.mesh;
+        let sys = self.hair.systems.get_mut(&slot).ok_or("not a hair node")?;
+        let Some(next) = sys.redo.pop() else {
+            return Ok(false);
+        };
+        let cur = std::mem::replace(&mut sys.groom, next);
+        sys.undo.push(cur);
+        self.hair_rebuild(hair)?;
+        Ok(true)
+    }
+
+    /// Groom undo / redo for the selected hair node; `None` when it has no groom history.
+    pub fn hair_history(&mut self, redo: bool) -> Option<bool> {
+        let sel = self.selected?;
+        let slot = self.graph.nodes.get(sel)?.mesh;
+        let sys = self.hair.systems.get(&slot)?;
+        let has = if redo {
+            !sys.redo.is_empty()
+        } else {
+            !sys.undo.is_empty()
+        };
+        if !has {
+            return None;
+        }
+        let ok = if redo {
+            self.hair_redo(sel)
+        } else {
+            self.hair_undo(sel)
+        };
+        Some(ok.unwrap_or(false))
     }
 
     pub fn hair_undo_len(&self, hair: usize) -> usize {
         self.hair_system(hair).map_or(0, |s| s.undo.len())
     }
 
-    /// Sets the fibre shading of `hair`'s material (turning it into a hair material). One
-    /// undo step.
-    pub fn hair_set_shading(&mut self, hair: usize, sh: HairShading) -> Result<(), String> {
+    /// Applies `sh` to `hair`'s material without recording a separate undo step.
+    pub(crate) fn hair_apply_shading(
+        &mut self,
+        hair: usize,
+        sh: HairShading,
+    ) -> Result<(), String> {
         let mi = self.graph.nodes.get(hair).ok_or("no such node")?.material as usize;
         if mi >= self.graph.materials.len() {
             return Err("node has no material".into());
         }
-        let before = self.graph.edit_state();
         let m = &mut self.graph.materials[mi];
         m.kind = MaterialKind::Hair;
         m.hair = sh;
         m.roughness = sh.roughness;
         m.refresh_hair_albedo();
         self.hair.shading = sh;
+        self.materials_dirty = true;
+        Ok(())
+    }
+
+    /// Sets the fibre shading of `hair`'s material (turning it into a hair material). One
+    /// undo step.
+    pub fn hair_set_shading(&mut self, hair: usize, sh: HairShading) -> Result<(), String> {
+        let before = self.graph.edit_state();
+        self.hair_apply_shading(hair, sh)?;
         self.commit_step(before);
         Ok(())
     }

@@ -216,6 +216,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
     let mut edge_wear = 1.0f32;
     let mut dirt = 1.0f32;
     let mut grunge = 1.0f32;
+    let mut engine_target: Option<solis_gamedev::EngineTarget> = None;
     let mut rig_clip = solis_rig::StarterClip::Walk;
     let mut skin_mode = solis_rig::SkinMode::DualQuaternion;
     let mut contact_sheet: Option<PathBuf> = None;
@@ -313,6 +314,13 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
             "--preset" => preset_raw = Some(value("--preset")?),
             "--compare-preset" => compare_preset_raw = Some(value("--compare-preset")?),
             "--edge-wear" => edge_wear = num("--edge-wear", &value("--edge-wear")?)?,
+            "--engine" => {
+                let v = value("--engine")?;
+                engine_target = Some(
+                    solis_gamedev::EngineTarget::parse(&v)
+                        .with_context(|| format!("unknown engine '{v}' (godot|unity|unreal)"))?,
+                );
+            }
             "--dirt" => dirt = num("--dirt", &value("--dirt")?)?,
             "--grunge" => grunge = num("--grunge", &value("--grunge")?)?,
             "--clip" => {
@@ -421,6 +429,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command> {
                     maps_dir,
                     maps_sheet,
                     side_by_side,
+                    engine: engine_target,
                 },
             ))
         }

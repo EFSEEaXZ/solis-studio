@@ -56,6 +56,8 @@ fn principled_white_furnace_conserves_energy() {
     let Some(ctx) = gpu() else { return };
     let mut glass = Material::principled("glass", Vec3::ONE, 0.0, 0.0);
     glass.transmission = 1.0;
+    let mut mixed_glass = Material::principled("mixed_glass", Vec3::ONE, 0.0, 0.0);
+    mixed_glass.transmission = 0.5;
     let cases = [
         ("metal r0.6", Material::principled("m", Vec3::ONE, 1.0, 0.6)),
         ("metal r1.0", Material::principled("m", Vec3::ONE, 1.0, 1.0)),
@@ -64,6 +66,7 @@ fn principled_white_furnace_conserves_energy() {
             Material::principled("d", Vec3::ONE, 0.0, 0.5),
         ),
         ("glass r0", glass),
+        ("mixed transmission 0.5", mixed_glass),
     ];
     for (name, mat) in cases {
         let scene = Scene {
@@ -80,6 +83,33 @@ fn principled_white_furnace_conserves_energy() {
         let m = mean_luma(&pt, &ctx).unwrap();
         assert!((m - 1.0).abs() < 0.02, "{name}: furnace {m}");
     }
+
+    // Partially transmissive Principled under an HDRI (NEE active, env_prob = 1.0):
+    // verifies direct_light is not attenuated by (1 - p_glass).
+    let mut partial = Material::principled("partial", Vec3::ONE, 0.0, 0.4);
+    partial.transmission = 0.5;
+    let scene = Scene {
+        meshes: vec![plane(1000.0, 0.0, 0)],
+        materials: vec![partial],
+        camera: top_camera(),
+        environment: Vec3::ZERO,
+        textures: Vec::new(),
+    };
+    let env = solis_core::envmap::EnvMap {
+        width: 4,
+        height: 2,
+        pixels: vec![[1.0, 1.0, 1.0]; 8],
+    };
+    let mut pt = PathTracer::new(&ctx, &scene, 32, 32, 16).unwrap();
+    pt.set_environment(&ctx, Some(&env)).unwrap();
+    for _ in 0..8 {
+        pt.render_samples(&ctx, 16).unwrap();
+    }
+    let m = mean_luma(&pt, &ctx).unwrap();
+    assert!(
+        (m - 1.0).abs() < 0.03,
+        "partial transmission under HDRI NEE: furnace {m}"
+    );
 }
 
 fn soft_shadow_scene() -> Scene {

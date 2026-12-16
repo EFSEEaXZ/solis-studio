@@ -87,11 +87,6 @@ impl BlockoutConfig {
     }
 }
 
-pub struct BlockoutPiece {
-    pub mesh: Mesh,
-    pub collider_kind: ColliderKind,
-}
-
 pub struct BlockoutOutput {
     pub meshes: Vec<Mesh>,
     pub material: Material,

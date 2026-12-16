@@ -192,6 +192,7 @@ fn humanoid_game_clip(
         .find_joint("Foot.R")
         .map_or(-0.08 * h, |j| rest_pos[j].x);
     let foot_z0 = skel.find_joint("Foot.L").map_or(0.0, |j| rest_pos[j].z);
+    let origin_xz = Vec3::new((foot_lx + foot_rx) * 0.5, ground_y, foot_z0);
     let spine_chain: Vec<usize> = ["Hips", "Spine", "Chest", "Neck", "Head"]
         .iter()
         .filter_map(|n| skel.find_joint(n))
@@ -265,12 +266,14 @@ fn humanoid_game_clip(
                 solve_leg_ik(skel, &mut pose, "R", r_target, Vec3::Z);
 
                 // Arms: athletic 90-deg pump opposite to legs.
-                let l_hand = Vec3::new(
-                    0.22 * h,
-                    0.66 * h + 0.06 * h * (-c),
-                    0.12 * h + 0.18 * h * (-c),
-                );
-                let r_hand = Vec3::new(-0.22 * h, 0.66 * h + 0.06 * h * c, 0.12 * h + 0.18 * h * c);
+                let l_hand = origin_xz
+                    + Vec3::new(
+                        0.22 * h,
+                        0.66 * h + 0.06 * h * (-c),
+                        0.12 * h + 0.18 * h * (-c),
+                    );
+                let r_hand = origin_xz
+                    + Vec3::new(-0.22 * h, 0.66 * h + 0.06 * h * c, 0.12 * h + 0.18 * h * c);
                 solve_arm_ik(skel, &mut pose, "L", l_hand, Vec3::new(0.1, -0.2, -0.5));
                 solve_arm_ik(skel, &mut pose, "R", r_hand, Vec3::new(-0.1, -0.2, -0.5));
             }
@@ -327,20 +330,21 @@ fn humanoid_game_clip(
                     Vec3::Z,
                 );
 
-                let arm_y = (0.52 * h - 0.10 * crouch * h + 0.48 * air * h).max(ground_y + 0.2 * h);
-                let arm_z = -0.18 * crouch * h + 0.24 * air * h + 0.08 * land * h;
+                let arm_y = (ground_y + 0.52 * h - 0.10 * crouch * h + 0.48 * air * h)
+                    .max(ground_y + 0.2 * h);
+                let arm_z = foot_z0 - 0.18 * crouch * h + 0.24 * air * h + 0.08 * land * h;
                 solve_arm_ik(
                     skel,
                     &mut pose,
                     "L",
-                    Vec3::new(0.24 * h, arm_y, arm_z),
+                    Vec3::new(origin_xz.x + 0.24 * h, arm_y, arm_z),
                     Vec3::new(0.15, -0.2, -0.4),
                 );
                 solve_arm_ik(
                     skel,
                     &mut pose,
                     "R",
-                    Vec3::new(-0.24 * h, arm_y, arm_z),
+                    Vec3::new(origin_xz.x - 0.24 * h, arm_y, arm_z),
                     Vec3::new(-0.15, -0.2, -0.4),
                 );
             }
@@ -386,9 +390,9 @@ fn humanoid_game_clip(
                 );
 
                 // Right hand sweeps from high right backswing diagonally to low front-left strike.
-                let guard_r = Vec3::new(-0.20 * h, 0.68 * h, 0.22 * h);
-                let wind_r = Vec3::new(-0.28 * h, 0.96 * h, -0.02 * h);
-                let strike_r = Vec3::new(0.18 * h, 0.56 * h, 0.36 * h);
+                let guard_r = origin_xz + Vec3::new(-0.20 * h, 0.68 * h, 0.22 * h);
+                let wind_r = origin_xz + Vec3::new(-0.28 * h, 0.96 * h, -0.02 * h);
+                let strike_r = origin_xz + Vec3::new(0.18 * h, 0.56 * h, 0.36 * h);
                 let target_r = if ph < 0.28 {
                     guard_r.lerp(wind_r, smoothstep(0.0, 0.28, ph))
                 } else if ph < 0.48 {
@@ -412,7 +416,8 @@ fn humanoid_game_clip(
                 );
 
                 // Left guard arm counter-balances.
-                let target_l = Vec3::new(0.24 * h, 0.64 * h, 0.18 * h - 0.14 * h * slash);
+                let target_l =
+                    origin_xz + Vec3::new(0.24 * h, 0.64 * h, 0.18 * h - 0.14 * h * slash);
                 solve_arm_ik(skel, &mut pose, "L", target_l, Vec3::new(0.2, -0.2, -0.4));
             }
             GameClip::HitReact => {
@@ -462,14 +467,14 @@ fn humanoid_game_clip(
                     skel,
                     &mut pose,
                     "L",
-                    Vec3::new(0.32 * h, 0.70 * h + 0.12 * h * recoil, 0.14 * h),
+                    origin_xz + Vec3::new(0.32 * h, 0.70 * h + 0.12 * h * recoil, 0.14 * h),
                     Vec3::new(0.2, -0.2, -0.4),
                 );
                 solve_arm_ik(
                     skel,
                     &mut pose,
                     "R",
-                    Vec3::new(-0.32 * h, 0.70 * h + 0.12 * h * recoil, 0.14 * h),
+                    origin_xz + Vec3::new(-0.32 * h, 0.70 * h + 0.12 * h * recoil, 0.14 * h),
                     Vec3::new(-0.2, -0.2, -0.4),
                 );
             }

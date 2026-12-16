@@ -47,6 +47,7 @@ pub(super) fn sample(dir: &Path) -> Project {
         pitch: -0.3,
         distance: 4.25,
         vfov_deg: 35.0,
+        ortho: false,
     };
     let nodes = vec![
         Node {
@@ -114,6 +115,7 @@ pub(super) fn sample(dir: &Path) -> Project {
             denoise: true,
             denoise_iterations: 3,
         },
+        extras: ProjectExtras::default(),
     }
 }
 
@@ -141,7 +143,7 @@ fn hdri_path_is_stored_relative() {
     let json = to_json(&sample(&dir), &dir.join("a.solis")).unwrap();
     assert!(json.contains("\"hdri/studio.exr\""), "{json}");
     assert!(json.contains("\"format\": \"solis\""));
-    assert!(json.contains("\"version\": 5"));
+    assert!(json.contains(&format!("\"version\": {VERSION}")));
     let back = from_json(&json, &dir.join("a.solis")).unwrap();
     assert_eq!(back.env.hdri, Some(dir.join("hdri").join("studio.exr")));
 }
@@ -162,9 +164,14 @@ fn wrong_version_is_an_error() {
     let dir = temp_dir("version");
     let file = dir.join("v.solis");
     let json = to_json(&sample(&dir), &file).unwrap();
-    let v4 = json.replacen("\"version\": 5", "\"version\": 6", 1);
-    let err = from_json(&v4, &file).unwrap_err().to_string();
-    assert!(err.contains("version 6"), "{err}");
+    let next = VERSION + 1;
+    let future = json.replacen(
+        &format!("\"version\": {VERSION}"),
+        &format!("\"version\": {next}"),
+        1,
+    );
+    let err = from_json(&future, &file).unwrap_err().to_string();
+    assert!(err.contains(&format!("version {next}")), "{err}");
 }
 
 #[test]
@@ -180,7 +187,7 @@ fn version_1_files_still_load() {
         !json.contains("\"physics\""),
         "default physics must not be written"
     );
-    let v1 = json.replacen("\"version\": 5", "\"version\": 1", 1);
+    let v1 = json.replacen(&format!("\"version\": {VERSION}"), "\"version\": 1", 1);
     let back = from_json(&v1, &file).unwrap();
     assert_eq!(back.graph.nodes, p.graph.nodes);
 }
@@ -266,7 +273,7 @@ fn version_2_files_still_load() {
         !json.contains("\"deform\""),
         "default deform must not be written"
     );
-    let v2 = json.replacen("\"version\": 5", "\"version\": 2", 1);
+    let v2 = json.replacen(&format!("\"version\": {VERSION}"), "\"version\": 2", 1);
     let back = from_json(&v2, &file).unwrap();
     assert_eq!(back.graph.nodes, p.graph.nodes);
 }
@@ -299,4 +306,119 @@ fn cloth_props_round_trip_v3() {
     assert_eq!(back.graph.nodes[1].physics, cloth);
     let bad = json.replacen("\"top_edge\"", "\"middle\"", 1);
     assert!(from_json(&bad, &file).is_err());
+}
+
+#[test]
+fn v6_subsystems_round_trip() {
+    use solis_gamedev::SmartPreset;
+    use solis_phys::{ColliderKind as Pk, DecomposeConfig, TriMesh};
+    use solis_rig::{auto_skin, generate_starter_clips, RigPreset, Skeleton, SkinConfig};
+    use solis_world::{BiomePreset, Heightfield, TerrainConfig};
+
+    let dir = temp_dir("v6_extras");
+    let file = dir.join("v6.solis");
+    let mut p = sample(&dir);
+
+    let mut ex = ProjectExtras {
+        physics_world: Some(PhysicsWorldV6 {
+            gravity: [0.0, -3.71, 0.0],
+            substeps: 4,
+            cloth_substeps: 12,
+            wind_dir: [0.0, 0.0, 1.0],
+            wind_strength: 5.5,
+            wind_turbulence: 0.4,
+        }),
+        ..ProjectExtras::default()
+    };
+
+    // Rig + weights + starter clips
+    let skel = Skeleton::auto_fit(&p.graph.meshes[0], RigPreset::Chain).unwrap();
+    let (weights, _) = auto_skin(&p.graph.meshes[0], &skel, &SkinConfig::default()).unwrap();
+    let clips = generate_starter_clips(&skel);
+    ex.rigs.insert(
+        0,
+        crate::editor::rig::RigAsset {
+            rest_mesh: 0,
+            skeleton: skel,
+            weights: Some(weights),
+            morphs: None,
+            clips,
+            active_clip: 0,
+            skin_mode: solis_rig::SkinMode::DualQuaternion,
+            time: 0.25,
+            custom_pose: None,
+            sockets: vec![solis_rig::AttachmentSocket {
+                name: "tip_socket".into(),
+                joint: 0,
+                local_offset: Transform::at(Vec3::new(0.0, 0.2, 0.0)),
+            }],
+            attachments: vec![crate::editor::rig::SocketAttachment {
+                socket_name: "tip_socket".into(),
+                child_node: 1,
+            }],
+        },
+    );
+
+    // Smart PBR stack
+    ex.smart_stacks
+        .insert(0, SmartPreset::WornSteel.build_stack());
+
+    // GameDev lineage + collider
+    ex.gamedev_high_source.insert(1, 0);
+    let box_mesh = solis_core::primitives::oriented_box(
+        "box",
+        &solis_core::primitives::BoxSpec {
+            center: Vec3::ZERO,
+            half: Vec3::splat(0.5),
+            yaw_deg: 0.0,
+            open_bottom: false,
+        },
+        0,
+    );
+    let tm = TriMesh {
+        positions: box_mesh.positions,
+        indices: box_mesh.indices,
+    };
+    let (proxies, _) = solis_phys::generate_collision_proxies(
+        "Crate",
+        &tm,
+        &DecomposeConfig {
+            kind: Pk::Box,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    ex.gamedev_colliders.insert(0, proxies);
+
+    // World heightfield + prop proto + exclusion
+    let hf = Heightfield::generate(&TerrainConfig {
+        preset: BiomePreset::Alpine,
+        width: 16,
+        depth: 16,
+        ..Default::default()
+    });
+    ex.world_heightfields.insert(1, hf);
+    ex.world_prop_protos.insert(0);
+    ex.world_blockout_exclusions
+        .insert(1, [-4.0, -4.0, 4.0, 4.0]);
+
+    p.extras = ex;
+    let json = to_json(&p, &file).unwrap();
+    assert!(json.contains("\"v6\""));
+    let back = from_json(&json, &file).unwrap();
+    assert_eq!(back.extras.physics_world, p.extras.physics_world);
+    assert_eq!(back.extras.rigs, p.extras.rigs);
+    assert_eq!(back.extras.smart_stacks, p.extras.smart_stacks);
+    assert_eq!(
+        back.extras.gamedev_high_source,
+        p.extras.gamedev_high_source
+    );
+    assert_eq!(back.extras.gamedev_colliders.len(), 1);
+    assert_eq!(back.extras.world_heightfields, p.extras.world_heightfields);
+    assert_eq!(back.extras.world_prop_protos, p.extras.world_prop_protos);
+    assert_eq!(
+        back.extras.world_blockout_exclusions,
+        p.extras.world_blockout_exclusions
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

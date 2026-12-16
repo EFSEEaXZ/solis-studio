@@ -4,7 +4,7 @@
 //! matrix-free Least Squares Conformal Maps (Conjugate Gradient) with a fold-over and
 //! overlap verifier, and falls back to bisection if a chart overhangs itself in 2D.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use glam::{Vec2, Vec3};
 
@@ -284,12 +284,58 @@ fn build_chart_recursive(
     build_chart_recursive(positions, indices, right, out);
 }
 
+type PosKey = (i64, i64, i64);
+
+fn quant_pos(p: Vec3) -> PosKey {
+    (
+        (p.x * 1e4).round() as i64,
+        (p.y * 1e4).round() as i64,
+        (p.z * 1e4).round() as i64,
+    )
+}
+
+fn seam_edge_key(a: Vec3, b: Vec3) -> (PosKey, PosKey) {
+    let ka = quant_pos(a);
+    let kb = quant_pos(b);
+    if ka <= kb {
+        (ka, kb)
+    } else {
+        (kb, ka)
+    }
+}
+
 /// Segments a mesh into angle-bounded charts and flattens each one cleanly.
 pub fn build_charts(positions: &[Vec3], indices: &[u32], angle_limit_deg: f32) -> Vec<Chart> {
+    build_charts_with_seams(positions, indices, angle_limit_deg, &[], false)
+}
+
+/// Segments a mesh respecting user-marked 3D seam edges (`seam_segments`).
+/// When `respect_seams_only` is true and seams are provided, charts grow strictly up to
+/// marked seams (LSCM recursive bisection still prevents any fold-overs).
+pub fn build_charts_with_seams(
+    positions: &[Vec3],
+    indices: &[u32],
+    angle_limit_deg: f32,
+    seam_segments: &[[Vec3; 2]],
+    respect_seams_only: bool,
+) -> Vec<Chart> {
     let ntris = indices.len() / 3;
     let mut normals = vec![Vec3::Y; ntris];
     let mut areas = vec![0.0f32; ntris];
+    let has_seams = !seam_segments.is_empty();
+    let seam_set: HashSet<(PosKey, PosKey)> = seam_segments
+        .iter()
+        .map(|&[a, b]| seam_edge_key(a, b))
+        .collect();
+
+    // When seams are active, also match edges by quantized 3D positions so flat-shaded
+    // meshes with split vertices still group smoothly inside user seams.
     let mut edge_map: HashMap<(u32, u32), Vec<usize>> = HashMap::with_capacity(ntris * 2);
+    let mut pos_edge_map: HashMap<(PosKey, PosKey), Vec<usize>> = if has_seams {
+        HashMap::with_capacity(ntris * 2)
+    } else {
+        HashMap::new()
+    };
 
     for ti in 0..ntris {
         let b = ti * 3;
@@ -302,21 +348,43 @@ pub fn build_charts(positions: &[Vec3], indices: &[u32], angle_limit_deg: f32) -
             areas[ti] = 0.5 * len;
         }
         for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-            edge_map.entry(edge_key(u, v)).or_default().push(ti);
+            if has_seams {
+                let pk = seam_edge_key(positions[u as usize], positions[v as usize]);
+                if seam_set.contains(&pk) {
+                    continue;
+                }
+                pos_edge_map.entry(pk).or_default().push(ti);
+            } else {
+                edge_map.entry(edge_key(u, v)).or_default().push(ti);
+            }
         }
     }
 
     let mut adj = vec![Vec::new(); ntris];
-    for list in edge_map.values() {
-        if list.len() == 2 {
-            adj[list[0]].push(list[1]);
-            adj[list[1]].push(list[0]);
+    if has_seams {
+        for list in pos_edge_map.values() {
+            if list.len() == 2 {
+                adj[list[0]].push(list[1]);
+                adj[list[1]].push(list[0]);
+            }
         }
+    } else {
+        for list in edge_map.values() {
+            if list.len() == 2 {
+                adj[list[0]].push(list[1]);
+                adj[list[1]].push(list[0]);
+            }
+        }
+    }
+
+    for nbs in &mut adj {
+        nbs.sort_unstable();
     }
 
     let mut order: Vec<usize> = (0..ntris).collect();
     order.sort_by(|&a, &b| areas[b].total_cmp(&areas[a]));
 
+    let seams_only = respect_seams_only && has_seams;
     let cos_lim = angle_limit_deg.clamp(15.0, 80.0).to_radians().cos();
     let cos_dihedral = (angle_limit_deg * 1.15)
         .clamp(20.0, 85.0)
@@ -345,10 +413,11 @@ pub fn build_charts(positions: &[Vec3], indices: &[u32], angle_limit_deg: f32) -
                     continue;
                 }
                 let nn = normals[nb];
-                if nn.dot(seed_n) >= cos_lim
-                    && nn.dot(mean_n) >= cos_lim
-                    && nn.dot(cur_n) >= cos_dihedral
-                {
+                let ok = seams_only
+                    || (nn.dot(seed_n) >= cos_lim
+                        && nn.dot(mean_n) >= cos_lim
+                        && nn.dot(cur_n) >= cos_dihedral);
+                if ok {
                     owner[nb] = cid;
                     avg_n += nn * areas[nb].max(1e-6);
                     members.push(nb);

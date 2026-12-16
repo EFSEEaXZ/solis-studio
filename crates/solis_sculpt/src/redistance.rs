@@ -66,15 +66,6 @@ fn crossing_estimate(b: &Block, old: &[f32], l: IVec3, voxel: f32) -> Option<f32
     }
 }
 
-fn range(n: i32, forward: bool) -> Vec<i32> {
-    let r: Vec<i32> = (1..n - 1).collect();
-    if forward {
-        r
-    } else {
-        r.into_iter().rev().collect()
-    }
-}
-
 /// Re-distances `b` in place. `keep[i]` marks samples the edit did not change: when such a
 /// sample is next to the surface it keeps its value, so the surface never drifts outside
 /// the edited footprint however often a region is re-distanced.
@@ -110,15 +101,15 @@ pub fn redistance(b: &mut Block, voxel: f32, clamp: f32, keep: Option<&[bool]>) 
         }
     }
     let (sx, sy) = (n.x as usize, (n.x * n.y) as usize);
+    let (nx, ny, nz) = (n.x - 2, n.y - 2, n.z - 2);
     for dir in 0..8 {
-        let (xs, ys, zs) = (
-            range(n.x, dir & 1 == 0),
-            range(n.y, dir & 2 == 0),
-            range(n.z, dir & 4 == 0),
-        );
-        for &z in &zs {
-            for &y in &ys {
-                for &x in &xs {
+        let (fx, fy, fz) = (dir & 1 == 0, dir & 2 == 0, dir & 4 == 0);
+        for kz in 0..nz {
+            let z = if fz { 1 + kz } else { n.z - 2 - kz };
+            for ky in 0..ny {
+                let y = if fy { 1 + ky } else { n.y - 2 - ky };
+                for kx in 0..nx {
+                    let x = if fx { 1 + kx } else { n.x - 2 - kx };
                     let i = b.index(IVec3::new(x, y, z));
                     if fixed[i] {
                         continue;
