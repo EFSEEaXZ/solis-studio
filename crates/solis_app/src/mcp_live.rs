@@ -9,7 +9,7 @@ use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Value};
 
 use crate::mcp::{obj_schema, tool_text};
-use crate::mcp_security::BearerAuth;
+use crate::mcp_security::ApiKeyAuth;
 
 const LIVE_TOOLS: [&str; 24] = [
     "get_scene",
@@ -55,7 +55,7 @@ pub fn is_live_tool(name: &str) -> bool {
 
 pub struct LiveClient {
     port: u16,
-    auth: BearerAuth,
+    auth: ApiKeyAuth,
     conn: Option<(BufReader<TcpStream>, TcpStream)>,
 }
 
@@ -63,7 +63,7 @@ impl LiveClient {
     pub fn new(port: u16) -> Self {
         Self {
             port,
-            auth: BearerAuth::from_env("SOLIS_LIVE_TOKEN"),
+            auth: ApiKeyAuth::from_env_vars(&["SOLIS_API_KEY", "SOLIS_LIVE_TOKEN"]),
             conn: None,
         }
     }
@@ -96,8 +96,11 @@ impl LiveClient {
     /// Sends one tool call to the window; reconnects once if the socket went stale.
     pub fn call(&mut self, tool: &str, args: &Value) -> Result<Value> {
         let mut req = json!({"tool": tool, "args": args});
-        if let Some(hdr) = self.auth.authorization_header() {
-            req["authorization"] = Value::String(hdr);
+        if let Some(hdr) = self.auth.bearer_header() {
+            req["Authorization"] = Value::String(hdr);
+        }
+        if let Some(key) = self.auth.api_key() {
+            req["X-API-Key"] = Value::String(key.to_owned());
         }
         let line = req.to_string();
         let reply = match self.round_trip(&line) {

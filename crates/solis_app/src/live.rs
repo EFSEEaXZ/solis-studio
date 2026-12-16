@@ -19,7 +19,7 @@ use solis_model::{Blend, Csg, Primitive};
 use crate::editor::model::{blend_from, default_shape, BoolOp, CsgMod};
 use crate::editor::Editor;
 use crate::editor_ops::OriginMode;
-use crate::mcp_security::{BearerAuth, RateLimiter};
+use crate::mcp_security::{ApiKeyAuth, RateLimiter};
 
 pub const DEFAULT_PORT: u16 = 7878;
 
@@ -42,7 +42,7 @@ impl Request {
 fn serve(
     stream: TcpStream,
     tx: Sender<Request>,
-    auth: Arc<BearerAuth>,
+    auth: Arc<ApiKeyAuth>,
     limiter: Arc<Mutex<RateLimiter>>,
 ) -> Result<()> {
     let mut out = stream.try_clone()?;
@@ -53,7 +53,7 @@ fn serve(
         }
         let reply = match serde_json::from_str::<Value>(&line) {
             Ok(msg) => {
-                if let Err(err) = auth.verify_json(&msg) {
+                if let Err(err) = auth.authenticate_request(&msg) {
                     json!({"ok": false, "error": err})
                 } else if !limiter
                     .lock()
@@ -88,14 +88,18 @@ fn serve(
 }
 
 /// Binds 127.0.0.1:`port` (0 = any free port) and serves connections on background threads.
-/// Enforces optional bearer auth (`SOLIS_LIVE_TOKEN`) and token-bucket rate limiting (`SOLIS_RATE_LIMIT`).
+/// Enforces optional Authorization Bearer / X-API-Key authentication (`SOLIS_API_KEY` or
+/// `SOLIS_LIVE_TOKEN`) and token-bucket rate limiting (`SOLIS_RATE_LIMIT`).
 /// Returns the request channel and the bound port.
 pub fn spawn_listener(port: u16) -> Result<(Receiver<Request>, u16)> {
     let listener = TcpListener::bind(("127.0.0.1", port))
         .with_context(|| format!("cannot bind 127.0.0.1:{port}"))?;
     let port = listener.local_addr()?.port();
     let (tx, rx) = mpsc::channel();
-    let auth = Arc::new(BearerAuth::from_env("SOLIS_LIVE_TOKEN"));
+    let auth = Arc::new(ApiKeyAuth::from_env_vars(&[
+        "SOLIS_API_KEY",
+        "SOLIS_LIVE_TOKEN",
+    ]));
     let limiter = Arc::new(Mutex::new(RateLimiter::from_env()));
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {

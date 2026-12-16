@@ -183,7 +183,7 @@ Built-in scenes: `cornell`, `lamp`, `hero`, `fracture`, `cloth`, `fluid`, `sculp
 }
 ```
 
-Requests run on the UI thread through the same editor as the mouse: `get_scene` returns what is on screen, `Ctrl+Z` undoes agent edits, and `render_preview` returns an image once the viewport hits the target sample count. All 112 tools include full MCP `ToolAnnotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). Optional security controls: `SOLIS_LIVE_TOKEN` / `SOLIS_MCP_TOKEN` for constant-time bearer authentication, and `SOLIS_RATE_LIMIT` (default `120` req/s) for token-bucket rate limiting. See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
+Requests run on the UI thread through the same editor as the mouse: `get_scene` returns what is on screen, `Ctrl+Z` undoes agent edits, and `render_preview` returns an image once the viewport hits the target sample count. All 112 tools include full MCP `ToolAnnotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). Optional security controls: `SOLIS_API_KEY` / `SOLIS_LIVE_TOKEN` / `SOLIS_MCP_TOKEN` for constant-time `Authorization: Bearer` / `X-API-Key` authentication, and `SOLIS_RATE_LIMIT` (default `120` req/s) for token-bucket rate limiting. See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
 
 <details>
 <summary>All 109 live MCP tools (+ 3 offline stdio tools = 112 total)</summary>

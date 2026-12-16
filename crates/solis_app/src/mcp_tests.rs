@@ -200,7 +200,7 @@ fn server_enforces_bearer_auth_and_rate_limit() {
     let mut s = Server {
         gpu: None,
         live: None,
-        auth: BearerAuth::with_token("unit-test-token"),
+        auth: ApiKeyAuth::with_api_key("unit-test-token"),
         rate_limiter: RateLimiter::new(1.0, 2.0),
     };
     // Missing token -> -32001 unauthorized
@@ -211,7 +211,7 @@ fn server_enforces_bearer_auth_and_rate_limit() {
     );
     assert_eq!(unauth["error"]["code"], -32001);
 
-    // Valid bearer token works up to burst (2), then 3rd call hits -32029 rate limit.
+    // Valid Authorization Bearer / X-API-Key works up to burst (2), then 3rd call hits -32029 rate limit.
     let ok_req = json!({
         "jsonrpc": "2.0",
         "id": 2,
@@ -219,7 +219,7 @@ fn server_enforces_bearer_auth_and_rate_limit() {
         "params": {
             "name": "scene_info",
             "arguments": {"scene": "cornell"},
-            "_meta": {"authorization": "Bearer unit-test-token"}
+            "_meta": {"Authorization": "Bearer unit-test-token"}
         }
     });
     assert_eq!(call(&mut s, ok_req.clone())["result"]["isError"], false);

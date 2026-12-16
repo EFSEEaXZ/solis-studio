@@ -15,7 +15,7 @@ use crate::cli::{HeadlessOpts, RenderOpts};
 use crate::diff_cmd::compare_files;
 use crate::headless::render;
 use crate::mcp_live::{is_live_tool, live_reply, live_tools, LiveClient};
-use crate::mcp_security::{BearerAuth, RateLimiter};
+use crate::mcp_security::{ApiKeyAuth, RateLimiter};
 use crate::scenes::load_scene_for;
 
 const PROTOCOLS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -42,7 +42,7 @@ pub struct Server {
     gpu: Option<GpuContext>,
     /// Forwards the live Studio tools to an open window (`solis mcp --live`).
     live: Option<LiveClient>,
-    auth: BearerAuth,
+    auth: ApiKeyAuth,
     rate_limiter: RateLimiter,
 }
 
@@ -67,7 +67,7 @@ impl Server {
         Self {
             gpu: None,
             live: port.map(LiveClient::new),
-            auth: BearerAuth::from_env("SOLIS_MCP_TOKEN"),
+            auth: ApiKeyAuth::from_env_vars(&["SOLIS_API_KEY", "SOLIS_MCP_TOKEN"]),
             rate_limiter: RateLimiter::from_env(),
         }
     }
@@ -89,7 +89,7 @@ impl Server {
             return None;
         }
         if method == "tools/call" {
-            if let Err(err) = self.auth.verify_json(msg) {
+            if let Err(err) = self.auth.authenticate_request(msg) {
                 return id.map(|i| rpc_error(i, -32001, err));
             }
             if !self.rate_limiter.check_rate_limit() {
