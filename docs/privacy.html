@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Privacy Policy | Solis Studio</title>
+  <meta name="description" content="Solis Studio privacy policy: local-first 3D studio and MCP server with zero telemetry." />
+  <link rel="canonical" href="https://efseeaxz.github.io/solis-studio/privacy.html" />
+  <link rel="me" href="https://github.com/EFSEEaXZ/solis-studio" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("solis:theme");
+        if (t !== "light" && t !== "dark") t = "dark";
+        document.documentElement.setAttribute("data-theme", t);
+        document.documentElement.style.colorScheme = t;
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="header solid" id="site-header">
+    <div class="shell header-row">
+      <a class="logo" href="index.html" aria-label="Solis Studio home">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.25" stroke="currentColor" stroke-width="2"/>
+          <circle cx="12" cy="12" r="3.2" fill="var(--accent)"/>
+        </svg>
+        <span>Solis</span>
+      </a>
+
+      <nav class="nav" aria-label="Primary">
+        <a class="nav-link" href="index.html">Overview</a>
+        <a class="nav-link active" href="privacy.html">Privacy</a>
+        <a class="nav-link" href="https://github.com/EFSEEaXZ/solis-studio" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+
+      <div class="header-actions">
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle theme">
+          <svg class="icon-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2"/>
+            <path d="M12 2V4.5M12 19.5V22M4.93 4.93L6.7 6.7M17.3 17.3L19.07 19.07M2 12H4.5M19.5 12H22M4.93 19.07L6.7 17.3M17.3 6.7L19.07 4.93" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <svg class="icon-moon" width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="doc-wrap">
+    <h1>Privacy Policy</h1>
+    <div class="doc-date">Effective 2026-12-16, Solis Studio and Solis MCP Server</div>
+
+    <p>Solis Studio is a local-first 3D application and Model Context Protocol (MCP) server maintained at <a href="https://github.com/EFSEEaXZ/solis-studio" target="_blank" rel="noopener">github.com/EFSEEaXZ/solis-studio</a>. It collects no telemetry, analytics, crash reports, or personal data.</p>
+
+    <h2>Local execution</h2>
+    <p>Path tracing, modeling, sculpting, PBR texture painting, rigging, physics simulation, and file export run strictly on your machine. Files (<code>.solis</code>, <code>.glb</code>, <code>.gltf</code>, <code>.obj</code>, <code>.png</code>, <code>.hdr</code>) are accessed only at paths you or your local MCP client specify.</p>
+
+    <h2>Network activity</h2>
+    <ul>
+      <li>No analytics, crash reporters, or background update checks.</li>
+      <li>The only external host referenced in source code is <code>dl.polyhaven.org</code>, contacted only when you manually fetch a Poly Haven HDRI.</li>
+      <li>The MCP server runs over <code>stdio</code> and a loopback IPC socket (<code>127.0.0.1</code>) when <code>--live-mcp</code> is active.</li>
+    </ul>
+
+    <h2>Authentication and rate limiting</h2>
+    <ul>
+      <li><code>SOLIS_API_KEY</code> (or <code>SOLIS_MCP_TOKEN</code> / <code>SOLIS_LIVE_TOKEN</code>) requires matching <code>Authorization: Bearer</code> or <code>X-API-Key</code> credentials with constant-time comparison.</li>
+      <li><code>SOLIS_RATE_LIMIT</code> enables a per-minute token-bucket limit on tool calls.</li>
+    </ul>
+
+    <h2>MCP tool annotations</h2>
+    <p>Every tool exposes boolean MCP 2025-06-18 annotations (<code>readOnlyHint</code>, <code>destructiveHint</code>, <code>idempotentHint</code>, <code>openWorldHint</code>) so clients can gate destructive operations.</p>
+
+    <h2>Contact</h2>
+    <p>Open an issue or security advisory at <a href="https://github.com/EFSEEaXZ/solis-studio" target="_blank" rel="noopener">github.com/EFSEEaXZ/solis-studio</a>.</p>
+  </main>
+
+  <footer class="footer">
+    <div class="shell footer-row">
+      <div class="footer-brand">
+        <img class="mascot-mini" src="images/solis_mascot.webp" alt="" width="41" height="30" />
+        <span>Solis Studio &middot; AGPL-3.0</span>
+      </div>
+      <div class="footer-links">
+        <a href="index.html">Home</a>
+        <a href="https://github.com/EFSEEaXZ/solis-studio/blob/main/PRIVACY.md" target="_blank" rel="noopener">PRIVACY.md</a>
+        <a href="https://github.com/EFSEEaXZ/solis-studio/blob/main/SECURITY.md" target="_blank" rel="noopener">SECURITY.md</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

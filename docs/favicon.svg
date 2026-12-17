@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <style>
+    .ring { stroke: #141311; }
+    .core { fill: #c47c24; }
+    @media (prefers-color-scheme: dark) {
+      .ring { stroke: #f5f4f0; }
+      .core { fill: #e09f45; }
+    }
+  </style>
+  <circle class="ring" cx="12" cy="12" r="8.25" stroke-width="2"/>
+  <circle class="core" cx="12" cy="12" r="3.4"/>
+</svg>

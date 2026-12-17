@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Solis Studio | GPU Path Tracer and 3D Studio in Rust</title>
+  <meta name="description" content="18 MiB GPU path tracer and 3D studio in Rust. 3.5x faster than Cycles CUDA, quad modeling, sculpting, 3D PBR painting, rigging, and 112 live MCP tools." />
+  <link rel="canonical" href="https://efseeaxz.github.io/solis-studio/" />
+  <link rel="me" href="https://github.com/EFSEEaXZ/solis-studio" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <meta property="og:title" content="Solis Studio" />
+  <meta property="og:description" content="18 MiB GPU path tracer and 3D studio in Rust with 112 live MCP tools." />
+  <meta property="og:image" content="https://efseeaxz.github.io/solis-studio/images/hero_lamp.jpg" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("solis:theme");
+        if (t !== "light" && t !== "dark") t = "dark";
+        document.documentElement.setAttribute("data-theme", t);
+        document.documentElement.style.colorScheme = t;
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="header over-hero" id="site-header">
+    <div class="shell header-row">
+      <a class="logo" href="#" aria-label="Solis Studio home">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.25" stroke="currentColor" stroke-width="2"/>
+          <circle cx="12" cy="12" r="3.2" fill="var(--accent)"/>
+        </svg>
+        <span>Solis</span>
+      </a>
+
+      <nav class="nav" aria-label="Primary">
+        <a class="nav-link nav-hide-sm" href="#showcase" data-jump-tab="compare">Compare</a>
+        <a class="nav-link nav-hide-sm" href="#showcase" data-jump-tab="renders">Renders</a>
+        <a class="nav-link nav-hide-sm" href="#showcase" data-jump-tab="benchmarks">Benchmarks</a>
+        <a class="nav-link" href="#mcp">MCP</a>
+        <a class="nav-link nav-hide-sm" href="privacy.html">Privacy</a>
+        <a class="nav-link" href="https://github.com/EFSEEaXZ/solis-studio" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+
+      <div class="header-actions">
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle theme">
+          <svg class="icon-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2"/>
+            <path d="M12 2V4.5M12 19.5V22M4.93 4.93L6.7 6.7M17.3 17.3L19.07 19.07M2 12H4.5M19.5 12H22M4.93 19.07L6.7 17.3M17.3 6.7L19.07 4.93" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <svg class="icon-moon" width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- SCREEN 1: FULL-BLEED 3D VIEWPORT HERO -->
+    <section class="hero" id="hero" aria-label="Featured renders">
+      <div class="hero-slides" id="hero-slides">
+        <img class="hero-slide hero-slide-lamp active" src="images/hero_lamp.jpg" alt="Solis Studio Vulkan path-traced studio lamp, 512 spp" />
+        <img class="hero-slide hero-slide-glass" src="images/hero_still.jpg" alt="Solis Studio glass, gold, ceramic and marble still life, 512 spp" />
+        <img class="hero-slide" src="images/v15_render2.jpg" alt="Solis Studio Render 2.0 Physical Sky, Thin-Lens DoF and Gaussian Bloom" />
+      </div>
+
+      <div class="vp-gizmo-wrap" aria-hidden="true">
+        <canvas class="vp-gizmo" id="vp-gizmo" width="136" height="136"></canvas>
+        <span class="vp-gizmo-label">PERSP</span>
+      </div>
+
+      <div class="hero-scrim-side" aria-hidden="true"></div>
+      <div class="hero-scrim-bottom" aria-hidden="true"></div>
+
+      <div class="hero-content">
+        <div class="shell hero-layout">
+          <div class="hero-text">
+            <h1 class="hero-title">Solis Studio</h1>
+            <p class="hero-desc">
+              18 MiB GPU path tracer and 3D studio in Rust. 3.5x faster than Cycles CUDA, with 112 live MCP tools sharing Ctrl+Z.
+            </p>
+            <div class="hero-actions">
+              <a class="btn-white" href="https://github.com/EFSEEaXZ/solis-studio/releases/latest" target="_blank" rel="noopener">Download v1.5</a>
+              <a class="btn-dim" href="https://github.com/EFSEEaXZ/solis-studio" target="_blank" rel="noopener">GitHub</a>
+              <button class="btn-dim btn-cmd" type="button" data-copy="solis --live-mcp" data-copy-msg="Copied: solis --live-mcp">
+                $ solis --live-mcp
+              </button>
+            </div>
+          </div>
+
+          <div class="hero-right">
+            <div class="hero-osd" id="hero-osd">433k tris &middot; 512 spp &middot; 10.6 s &middot; 125 Mrays/s</div>
+            <div class="hero-picker" role="tablist" aria-label="Hero render slides">
+              <button class="hero-dot active" type="button" role="tab" aria-selected="true" data-slide="0">Lamp</button>
+              <button class="hero-dot" type="button" role="tab" aria-selected="false" data-slide="1">Glass</button>
+              <button class="hero-dot" type="button" role="tab" aria-selected="false" data-slide="2">Sky &amp; DoF</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="studio-canvas">
+      <div class="shell">
+        <div class="facts-row" aria-label="Key figures">
+          <div class="fact"><strong>18 MiB</strong><span>single Vulkan / DX12 / Metal binary</span></div>
+          <div class="fact"><strong>3.5x</strong><span>vs Cycles CUDA</span></div>
+          <div class="fact"><strong>48.2 dB</strong><span>PSNR parity</span></div>
+          <div class="fact"><strong>112</strong><span>MCP 2025-06-18 tools</span></div>
+          <div class="fact"><strong>270</strong><span>automated tests</span></div>
+        </div>
+      </div>
+
+      <!-- SCREEN 2: COMPARE / RENDERS / BENCHMARKS (SPRING LINETABS) -->
+      <section class="band" id="showcase">
+        <div class="shell">
+          <div class="band-head">
+            <div class="line-tabs" id="showcase-tabs" role="tablist" aria-label="Showcase views">
+              <button class="line-tab" type="button" role="tab" id="tab-compare" aria-controls="panel-compare" aria-selected="true" data-panel="compare">Compare</button>
+              <button class="line-tab" type="button" role="tab" id="tab-renders" aria-controls="panel-renders" aria-selected="false" data-panel="renders">Renders</button>
+              <button class="line-tab" type="button" role="tab" id="tab-benchmarks" aria-controls="panel-benchmarks" aria-selected="false" data-panel="benchmarks">Benchmarks</button>
+              <div class="line-indicator" aria-hidden="true"></div>
+            </div>
+
+            <div class="segmented" id="compare-seg" role="radiogroup" aria-label="Comparison passes">
+              <div class="seg-thumb" aria-hidden="true"></div>
+              <button class="seg-btn" type="button" role="radio" aria-checked="true" data-compare="quad">Quad Wire</button>
+              <button class="seg-btn" type="button" role="radio" aria-checked="false" data-compare="bust">Sculpt PBR</button>
+              <button class="seg-btn" type="button" role="radio" aria-checked="false" data-compare="uv">Auto-UV</button>
+              <button class="seg-btn" type="button" role="radio" aria-checked="false" data-compare="paint">3D Paint</button>
+            </div>
+          </div>
+
+          <!-- Panel 1: 3D AOV Compare Wipe -->
+          <div class="tab-panel active" id="panel-compare" role="tabpanel" aria-labelledby="tab-compare">
+            <div class="compare-box" id="compare-box" tabindex="0" role="slider" aria-label="Before and after comparison" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+              <img class="compare-img" id="compare-after-img" src="images/v135_quad_pt.jpg" alt="Path-traced output" />
+              <div class="compare-before" id="compare-before">
+                <img class="compare-img" id="compare-before-img" src="images/v135_quad_wire.jpg" alt="Wireframe or channel inspection" />
+              </div>
+              <div class="compare-line" id="compare-line"></div>
+              <div class="compare-knob" id="compare-knob" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+                  <path d="M9 6L3 12L9 18M15 6L21 12L15 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </div>
+              <span class="compare-readout" id="compare-readout">50%</span>
+              <span class="compare-pill left" id="compare-left-pill">Quad Wireframe</span>
+              <span class="compare-pill right" id="compare-right-pill">Path Traced</span>
+            </div>
+          </div>
+
+          <!-- Panel 2: Best Renders Grid -->
+          <div class="tab-panel" id="panel-renders" role="tabpanel" aria-labelledby="tab-renders">
+            <div class="media-grid">
+              <div class="media-tile" data-zoom="images/hero_lamp.jpg" data-zoom-cap="Studio Lamp, 433k triangles, 512 spp on Vulkan">
+                <img src="images/hero_lamp.jpg" alt="Studio Lamp path-traced render" />
+                <div class="media-tile-mask">
+                  <div class="media-tile-title">Studio Lamp</div>
+                  <div class="media-tile-sub">433k tris, 512 spp, Vulkan</div>
+                </div>
+              </div>
+
+              <div class="media-tile" data-zoom="images/hero_still.jpg" data-zoom-cap="Hero Glass still life, 512 spp, 45.50 dB Cycles parity">
+                <img src="images/hero_still.jpg" alt="Glass and metal still life" />
+                <div class="media-tile-mask">
+                  <div class="media-tile-title">Hero Glass</div>
+                  <div class="media-tile-sub">45.5 dB Cycles CUDA parity</div>
+                </div>
+              </div>
+
+              <div class="media-tile" data-zoom="images/v15_studio_ui.jpg" data-zoom-cap="Solis Studio live interactive GPU viewport and Render 2.0 inspector">
+                <img src="images/v15_studio_ui.jpg" alt="Solis Studio interactive UI" />
+                <div class="media-tile-mask">
+                  <div class="media-tile-title">Live Viewport</div>
+                  <div class="media-tile-sub">Render 2.0 inspector and light gizmos</div>
+                </div>
+              </div>
+
+              <div class="media-tile" data-zoom="images/v15_paint.jpg" data-zoom-cap="3D Multi-Channel PBR Texture Paint with procedural stamps and normal synthesis">
+                <img src="images/v15_paint.jpg" alt="3D multi-channel PBR paint" />
+                <div class="media-tile-mask">
+                  <div class="media-tile-title">3D PBR Paint</div>
+                  <div class="media-tile-sub">Albedo, Metallic, Roughness, Height</div>
+                </div>
+              </div>
+
+              <div class="media-tile" data-zoom="images/v15_paint_channels.jpg" data-zoom-cap="2x2 PBR texture atlas ready for Godot, Unity URP and Unreal Engine">
+                <img src="images/v15_paint_channels.jpg" alt="2x2 PBR texture channels" />
+                <div class="media-tile-mask">
+                  <div class="media-tile-title">PBR Channels</div>
+                  <div class="media-tile-sub">Godot, Unity URP, Unreal export</div>
+                </div>
+              </div>
+
+              <div class="media-tile" data-zoom="images/v135_quad_pt.jpg" data-zoom-cap="Quad Modeling 2.0: extrude, bevel, loop cut, Catmull-Clark subdiv and UV seams">
+                <img src="images/v135_quad_pt.jpg" alt="Quad modeling studio render" />
+                <div class="media-tile-mask">
+                  <div class="media-tile-title">Quad Modeling</div>
+                  <div class="media-tile-sub">Subdiv, bevel, loop cut, LSCM UVs</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 3: Benchmarks -->
+          <div class="tab-panel" id="panel-benchmarks" role="tabpanel" aria-labelledby="tab-benchmarks">
+            <div class="bench-layout">
+              <div class="bench-card">
+                <p class="bench-meta-line">GTX 1660 Ti 6 GB, Solis Vulkan vs Blender 5.2.3 Cycles CUDA, 12 bounces, no denoiser, no clamping.</p>
+                <div class="bench-table-scroll">
+                  <table class="bench-table">
+                    <thead>
+                      <tr>
+                        <th>Scene</th>
+                        <th class="bench-bar-cell">Time</th>
+                        <th class="num">Solis</th>
+                        <th class="num">Cycles</th>
+                        <th class="num">Speedup</th>
+                        <th class="num">PSNR</th>
+                        <th class="num">Energy</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><span class="bench-name">Cornell Box</span><span class="bench-res">512&sup2;, 2048 spp</span></td>
+                        <td class="bench-bar-cell"><div class="mini-bars"><div class="mini-track"><div class="mini-fill-solis" style="width:28.7%"></div></div><div class="mini-track"><div class="mini-fill-cycles" style="width:100%"></div></div></div></td>
+                        <td class="num bench-solis">11.0 s</td>
+                        <td class="num">38.3 s</td>
+                        <td class="num bench-speed">3.5x</td>
+                        <td class="num">36.96 dB</td>
+                        <td class="num">1.0001</td>
+                      </tr>
+                      <tr>
+                        <td><span class="bench-name">PBR glTF</span><span class="bench-res">768&times;512, 4096 spp</span></td>
+                        <td class="bench-bar-cell"><div class="mini-bars"><div class="mini-track"><div class="mini-fill-solis" style="width:28.7%"></div></div><div class="mini-track"><div class="mini-fill-cycles" style="width:100%"></div></div></div></td>
+                        <td class="num bench-solis">28.5 s</td>
+                        <td class="num">99.4 s</td>
+                        <td class="num bench-speed">3.5x</td>
+                        <td class="num">48.24 dB</td>
+                        <td class="num">1.0002</td>
+                      </tr>
+                      <tr>
+                        <td><span class="bench-name">HDRI Studio</span><span class="bench-res">768&times;512, 4096 spp</span></td>
+                        <td class="bench-bar-cell"><div class="mini-bars"><div class="mini-track"><div class="mini-fill-solis" style="width:39.8%"></div></div><div class="mini-track"><div class="mini-fill-cycles" style="width:100%"></div></div></div></td>
+                        <td class="num bench-solis">23.3 s</td>
+                        <td class="num">58.5 s</td>
+                        <td class="num bench-speed">2.5x</td>
+                        <td class="num">42.20 dB</td>
+                        <td class="num">1.0005</td>
+                      </tr>
+                      <tr>
+                        <td><span class="bench-name">Hero Glass</span><span class="bench-res">1280&times;720, 4096 spp</span></td>
+                        <td class="bench-bar-cell"><div class="mini-bars"><div class="mini-track"><div class="mini-fill-solis" style="width:40.5%"></div></div><div class="mini-track"><div class="mini-fill-cycles" style="width:100%"></div></div></div></td>
+                        <td class="num bench-solis">88.4 s</td>
+                        <td class="num">218.1 s</td>
+                        <td class="num bench-speed">2.5x</td>
+                        <td class="num">45.50 dB</td>
+                        <td class="num">1.0004</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="bench-shots">
+                <div class="bench-shot" data-zoom="images/compare_hero.jpg" data-zoom-cap="Hero Glass parity: Solis Vulkan (88.4s) vs Cycles CUDA (218.1s), 45.50 dB PSNR">
+                  <img src="images/compare_hero.jpg" alt="Solis Vulkan vs Cycles CUDA parity" />
+                </div>
+                <div class="bench-shot" data-zoom="images/gallery.jpg" data-zoom-cap="Glass, Voronoi fracture, MLS-MPM water, SDF sculpt and Chiang hair">
+                  <img src="images/gallery.jpg" alt="Solis feature gallery" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCREEN 3: 112 MCP INSPECTOR + CONFIG + INSTALL -->
+      <section class="band" id="mcp">
+        <div class="shell mcp-grid">
+          <div>
+            <div class="mcp-top-row">
+              <h2 class="band-title">112 MCP Tools</h2>
+              <span class="count-text" id="mcp-count">112 / 112</span>
+            </div>
+
+            <div class="search-capsule">
+              <input class="search-input" id="mcp-search" type="search" placeholder="Search tools" aria-label="Search MCP tools" />
+              <span class="search-kbd" aria-hidden="true">/</span>
+            </div>
+
+            <div class="mcp-filters">
+              <div class="segmented" id="hint-seg" role="radiogroup" aria-label="Filter by annotation">
+                <div class="seg-thumb" aria-hidden="true"></div>
+                <button class="seg-btn" type="button" role="radio" aria-checked="true" data-hint="all">All</button>
+                <button class="seg-btn" type="button" role="radio" aria-checked="false" data-hint="ro">Read-only</button>
+                <button class="seg-btn" type="button" role="radio" aria-checked="false" data-hint="dest">Destructive</button>
+              </div>
+
+              <div class="cat-menu" id="cat-menu">
+                <button class="cat-trigger" id="cat-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
+                  <span id="cat-label">All categories</span>
+                  <svg class="cat-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M6 9L12 15L18 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+                <div class="cat-pop" id="cat-pop" role="listbox" aria-label="Filter by category"></div>
+              </div>
+            </div>
+
+            <div class="tool-box" id="mcp-tool-list" role="region" aria-label="MCP tool list"></div>
+          </div>
+
+          <div class="side-stack">
+            <div>
+              <div class="mcp-top-row">
+                <h2 class="band-title">MCP Config</h2>
+                <div class="segmented" id="cfg-seg" role="radiogroup" aria-label="MCP configuration mode">
+                  <div class="seg-thumb" aria-hidden="true"></div>
+                  <button class="seg-btn" type="button" role="radio" aria-checked="true" data-cfg="live">Live</button>
+                  <button class="seg-btn" type="button" role="radio" aria-checked="false" data-cfg="offline">Offline</button>
+                  <button class="seg-btn" type="button" role="radio" aria-checked="false" data-cfg="secured">Auth</button>
+                </div>
+              </div>
+
+              <div class="code-card">
+                <div class="code-bar">
+                  <span class="code-lang">mcp.json</span>
+                  <button class="code-copy" id="mcp-copy-btn" type="button">Copy</button>
+                </div>
+                <pre class="code-pre" id="mcp-config-pre"></pre>
+              </div>
+            </div>
+
+            <div>
+              <div class="mcp-top-row">
+                <h2 class="band-title">Install</h2>
+              </div>
+
+              <div class="code-card">
+                <div class="code-bar">
+                  <span class="code-lang">shell</span>
+                  <button class="code-copy" type="button" data-copy="git clone https://github.com/EFSEEaXZ/solis-studio.git&#10;cd solis-studio&#10;cargo run --release -- --live-mcp" data-copy-msg="Copied install commands">Copy</button>
+                </div>
+                <pre class="code-pre"><span class="tok-p">$</span> <span class="tok-c">git clone</span> <span class="tok-s">https://github.com/EFSEEaXZ/solis-studio.git</span>
+<span class="tok-p">$</span> <span class="tok-c">cd</span> solis-studio
+<span class="tok-p">$</span> <span class="tok-c">cargo run</span> <span class="tok-s">--release -- --live-mcp</span></pre>
+              </div>
+
+              <div class="install-actions">
+                <a class="btn-accent" href="https://github.com/EFSEEaXZ/solis-studio/releases/latest" target="_blank" rel="noopener">Download v1.5</a>
+                <a class="btn-soft" href="privacy.html">Privacy Policy</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <div class="shell footer-row">
+          <div class="footer-brand">
+            <button class="mascot-btn" id="mascot-btn" type="button" aria-label="Solis mascot" title="Solis">
+              <img class="mascot-mini" src="images/solis_mascot.webp" alt="" width="41" height="30" />
+            </button>
+            <span>Solis Studio &middot; AGPL-3.0</span>
+          </div>
+          <div class="footer-links">
+            <a href="https://github.com/EFSEEaXZ/solis-studio" target="_blank" rel="noopener">GitHub</a>
+            <a href="https://github.com/EFSEEaXZ/solis-studio/releases" target="_blank" rel="noopener">Releases</a>
+            <a href="https://github.com/EFSEEaXZ/solis-studio/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
+            <a href="privacy.html">Privacy</a>
+          </div>
+        </div>
+      </footer>
+    </div>
+  </main>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Full frame preview">
+    <img id="lightbox-img" src="" alt="" />
+    <div class="lightbox-cap" id="lightbox-cap"></div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="mcp-tools.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

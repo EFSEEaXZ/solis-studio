@@ -6,7 +6,7 @@ members = ["crates/solis_core", "crates/solis_gpu", "crates/solis_model", "crate
 version = "1.5.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
-homepage = "https://github.com/EFSEEaXZ/solis-studio#readme"
+homepage = "https://efseeaxz.github.io/solis-studio/"
 repository = "https://github.com/EFSEEaXZ/solis-studio"
 
 [workspace.dependencies]
