@@ -1376,37 +1376,6 @@ select:focus-visible,
   flex-wrap: wrap;
 }
 
-.footer-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.mascot-btn {
-  padding: 0;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-}
-
-.mascot-mini {
-  height: 30px;
-  width: auto;
-  display: block;
-  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.28));
-  transition: transform 0.28s var(--spring);
-}
-
-[data-theme="light"] .mascot-mini {
-  filter: drop-shadow(0 3px 6px rgba(20, 19, 17, 0.14));
-}
-
-.mascot-btn.boop .mascot-mini {
-  transform: translateY(-3px) rotate(-6deg);
-}
-
 .footer-links {
   display: flex;
   align-items: center;

@@ -1,12 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
   <style>
-    .ring { stroke: #141311; }
-    .core { fill: #c47c24; }
+    path { stroke: #141311; }
     @media (prefers-color-scheme: dark) {
-      .ring { stroke: #f5f4f0; }
-      .core { fill: #e09f45; }
+      path { stroke: #f5f4f0; }
     }
   </style>
-  <circle class="ring" cx="12" cy="12" r="8.25" stroke-width="2"/>
-  <circle class="core" cx="12" cy="12" r="3.4"/>
+  <path d="M5 7.5L12 3.5L19 7.5V16.5L12 20.5L5 16.5V7.5Z" stroke-width="2.1" stroke-linejoin="round"/>
+  <path d="M9.5 10.5L14.5 13.5" stroke-width="2.1" stroke-linecap="round"/>
 </svg>

@@ -768,20 +768,6 @@
     });
   }
 
-  /* Footer mascot tap easter egg */
-  const mascotBtn = document.getElementById("mascot-btn");
-  if (mascotBtn) {
-    const quips = ["512 spp", "125 Mrays/s", "zero unwrap()", "Ctrl+Z ready", "18 MiB"];
-    let qIdx = 0;
-    mascotBtn.addEventListener("click", () => {
-      mascotBtn.classList.remove("boop");
-      void mascotBtn.offsetWidth;
-      mascotBtn.classList.add("boop");
-      setTimeout(() => mascotBtn.classList.remove("boop"), 280);
-      showToast(quips[qIdx++ % quips.length]);
-    });
-  }
-
   renderCatMenu();
   renderTools();
 })();
